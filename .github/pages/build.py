@@ -2,6 +2,8 @@
 """
 Zero-dependency static site generator for OpenHub Knowledge Base.
 Scans industry category folders, parses Markdown + YAML frontmatter,
+separates primary original content from legacy AI analysis sections,
+converts .docx attachments to high-fidelity HTML previews (including merged tables & media),
 copies assets, and outputs a static site ready for GitHub Pages.
 """
 
@@ -12,7 +14,8 @@ import json
 import os
 import re
 import shutil
-import sys
+import zipfile
+import xml.etree.ElementTree as ET
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
@@ -39,6 +42,19 @@ IGNORE_DIRS = {
 }
 
 REPO_URL = "https://github.com/douyaolai/openhub"
+PAGES_BASE_URL = "https://douyaolai.github.io/openhub"
+
+W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+R_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+A_NS = "http://schemas.openxmlformats.org/drawingml/2006/main"
+
+
+def fmt_file_size(num_bytes: int) -> str:
+    if num_bytes < 1024:
+        return f"{num_bytes} B"
+    if num_bytes < 1024 * 1024:
+        return f"{num_bytes / 1024:.1f} KB"
+    return f"{num_bytes / (1024 * 1024):.1f} MB"
 
 
 def parse_frontmatter(text: str):
@@ -78,41 +94,115 @@ def parse_frontmatter(text: str):
     return meta, body
 
 
-def extract_summary(body: str):
-    """Extract the '一句话摘要' section blockquote text and return (summary, body_without_h1_and_summary)."""
-    lines = body.splitlines()
-    summary_lines = []
-    out_lines = []
+def split_sections(body: str):
+    """
+    Split document body into:
+      - summary: plain text extracted from '## 一句话摘要'
+      - original_md: primary content from '## 原文 / 原始资料' (or fallback body)
+      - analysis_md: legacy content from '## 核心分析与要点' (collapsed in UI)
+    """
+    lines = body.replace("\r\n", "\n").replace("\r", "\n").splitlines()
     i = 0
-    # Strip leading H1 matching document title
     while i < len(lines) and not lines[i].strip():
         i += 1
+    # Drop leading H1 (title is rendered in page header)
     if i < len(lines) and re.match(r"^#\s+", lines[i]):
         i += 1
+
+    sections = []
+    cur_heading = "__preamble__"
+    cur_lines = []
+
     while i < len(lines):
         line = lines[i]
-        if re.match(r"^##\s+一句话摘要\s*$", line.strip()):
-            i += 1
-            while i < len(lines) and not lines[i].strip():
-                i += 1
-            while i < len(lines) and not re.match(r"^##\s+", lines[i].strip()):
-                s = lines[i].strip()
+        m_h2 = re.match(r"^##\s+(.+?)\s*$", line.strip())
+        if m_h2:
+            sections.append((cur_heading, "\n".join(cur_lines).strip()))
+            cur_heading = m_h2.group(1).strip()
+            cur_lines = []
+        else:
+            cur_lines.append(line)
+        i += 1
+    sections.append((cur_heading, "\n".join(cur_lines).strip()))
+
+    summary_raw = ""
+    analysis_parts = []
+    original_parts = []
+
+    for heading, content in sections:
+        if not content:
+            continue
+        if heading == "一句话摘要":
+            s_lines = []
+            for ln in content.splitlines():
+                s = ln.strip()
                 if s.startswith(">"):
                     s = re.sub(r"^>\s?", "", s)
                 if s:
-                    summary_lines.append(s)
-                i += 1
-            continue
-        out_lines.append(line)
-        i += 1
-    summary = " ".join(summary_lines).strip()
+                    s_lines.append(s)
+            summary_raw = " ".join(s_lines).strip()
+        elif heading in ("核心分析与要点", "核心分析", "分析与要点"):
+            analysis_parts.append(content)
+        elif heading in ("原文 / 原始资料", "原文/原始资料", "原文", "原始资料", "内容", "__preamble__"):
+            original_parts.append(content)
+        else:
+            # Preserve any custom H2 headings in original content
+            original_parts.append(f"## {heading}\n\n{content}")
+
     # Strip inline markdown syntax from plain summary for clean card/list/callout display
+    summary = summary_raw
     summary = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", summary)
     summary = re.sub(r"`([^`]+)`", r"\1", summary)
     summary = re.sub(r"\*\*([^*]+)\*\*", r"\1", summary)
     summary = re.sub(r"__([^_]+)__", r"\1", summary)
     summary = re.sub(r"~~([^~]+)~~", r"\1", summary)
-    return summary, "\n".join(out_lines).strip()
+
+    original_md = "\n\n".join(original_parts).strip()
+    analysis_md = "\n\n".join(analysis_parts).strip()
+    return summary, original_md, analysis_md
+
+
+def clean_text_preamble(original_md: str) -> str:
+    """Remove boilerplate '以下为用户提供的原始文字...' lead-in and divider for clean display."""
+    cleaned = re.sub(
+        r"^\s*(?:>\s*)?以下为用户(?:提供的|发送的)?原始文字[^\n]*\n+(?:---+\s*\n+)?",
+        "",
+        original_md,
+        count=1,
+    )
+    return cleaned.strip()
+
+
+def extract_hero_images(original_md: str, category: str):
+    """
+    Pull standalone Markdown images ![alt](./assets/...) out of original_md
+    so image posts can render them in a dedicated Hero Media Stage without duplication.
+    """
+    images = []
+    remaining_lines = []
+    in_details = 0
+
+    for line in original_md.splitlines():
+        stripped = line.strip()
+        if re.match(r"^<details(?:\s+[^>]*)?>$", stripped, re.I):
+            in_details += 1
+            remaining_lines.append(line)
+            continue
+        if re.match(r"^</details>$", stripped, re.I):
+            in_details = max(0, in_details - 1)
+            remaining_lines.append(line)
+            continue
+
+        if in_details == 0:
+            m_img = re.match(r"^!\[([^\]]*)\]\(([^)]+)\)\s*$", stripped)
+            if m_img:
+                alt = m_img.group(1).strip()
+                src = resolve_asset_url(m_img.group(2), category)
+                images.append({"src": src, "alt": alt})
+                continue
+        remaining_lines.append(line)
+
+    return images, "\n".join(remaining_lines).strip()
 
 
 def extract_repo_meta(source: str, body: str):
@@ -127,30 +217,24 @@ def extract_repo_meta(source: str, body: str):
         if len(parts) >= 2:
             repo = f"{parts[0]}/{parts[1]}"
 
-    # Pattern 1: | Star / Fork | 5,809 / 854 |
     m = re.search(r"\|\s*Star\s*/\s*Fork\s*\|\s*([0-9,]+(?:\.[0-9]+)?\s*[kKmM万]?)", body, re.I)
     if m:
         stars = m.group(1).strip()
     if not stars:
-        # Pattern 2: | 热度 | 60,666 Star / ...
         m = re.search(r"\|\s*热度\s*\|\s*([0-9,]+(?:\.[0-9]+)?\s*[kKmM万]?)\s*[Ss]tar", body)
         if m:
             stars = m.group(1).strip()
     if not stars:
-        # Pattern 3: | Stars | 12,345 |
         m = re.search(r"\|\s*Stars?\s*\|\s*([0-9,]+(?:\.[0-9]+)?\s*[kKmM万]?)", body, re.I)
         if m:
             stars = m.group(1).strip()
     if not stars and repo:
-        # Fallback in summary/body: e.g. 30k Star / 14 万 Star
         m = re.search(r"([0-9,]+(?:\.[0-9]+)?\s*[kK万])\s*[Ss]tar", body)
         if m:
             stars = m.group(1).strip()
 
-    # Format compact star string (e.g. 60,666 -> 60.7k, 5,809 -> 5.8k)
     stars = format_stars(stars)
 
-    # Language extraction
     m_lang = re.search(r"\|\s*语言\s*(?:/\s*许可)?\s*\|\s*([^|/\n]+)", body)
     if m_lang:
         cand = m_lang.group(1).strip().strip("`")
@@ -170,30 +254,28 @@ def format_stars(raw: str) -> str:
     raw = raw.strip()
     if re.match(r"^[0-9,]+$", raw):
         n = int(raw.replace(",", ""))
-        if n >= 10000:
-            return f"{n / 1000:.1f}k"
         if n >= 1000:
             return f"{n / 1000:.1f}k"
         return str(n)
     return raw
 
 
-def classify_subtype(doc_type: str, source: str, body: str) -> str:
-    if doc_type == "图片":
+def classify_subtype(doc_type: str, source: str) -> str:
+    src_l = (source or "").lower()
+    if doc_type == "图片" or src_l.endswith((".png", ".jpg", ".jpeg", ".webp", ".gif")):
         return "image"
-    if doc_type == "文件" or (source and source.lower().endswith(".pdf")):
-        return "pdf"
+    if doc_type == "文件" or src_l.endswith((".pdf", ".docx", ".doc", ".xlsx", ".pptx")):
+        return "file"
     if doc_type == "文字":
         return "text"
-    if source and "github.com" in source.lower():
+    if "github.com" in src_l:
         return "github"
-    if doc_type == "网址" or (source and source.startswith("http")):
+    if doc_type == "网址" or src_l.startswith("http"):
         return "web"
     return "text"
 
 
 def resolve_asset_url(rel_path: str, category: str) -> str:
-    """Rewrite ./assets/foo.jpg -> ./assets/<encoded-category>/<encoded-filename>."""
     cleaned = rel_path.strip()
     if cleaned.startswith("./assets/"):
         fname = cleaned[len("./assets/"):]
@@ -205,7 +287,6 @@ def resolve_asset_url(rel_path: str, category: str) -> str:
 
 
 def strip_markdown_plain(md: str) -> str:
-    """Convert Markdown into clean plain text for search indexing."""
     text = re.sub(r"```.*?```", " ", md, flags=re.S)
     text = re.sub(r"</?(?:details|summary)[^>]*>", " ", text, flags=re.I)
     text = re.sub(r"!\[([^\]]*)\]\([^)]+\)", r" \1 ", text)
@@ -216,23 +297,289 @@ def strip_markdown_plain(md: str) -> str:
     return text.strip()
 
 
-class MarkdownRenderer:
-    """
-    Clean, zero-dependency Markdown -> HTML renderer tailored to OpenHub's archive format.
-    Supports headings (with TOC IDs), nested lists, indented tables inside lists,
-    standard tables, fenced code blocks, blockquotes, <details>/<summary>,
-    images (with lightbox hooks), PDF attachment cards, autolinks, and inline styles.
-    """
+# ============================================================================
+# Zero-Dependency .docx -> High-Fidelity HTML Converter
+# ============================================================================
 
+def convert_docx_to_html(docx_path: Path, category: str, slug: str, out_dir: Path):
+    """
+    Parse a .docx archive using Python stdlib (zipfile + ElementTree) and render
+    headings, formatted paragraphs, lists, hyperlinks, embedded images, and
+    tables (with full colspan/gridSpan + rowspan/vMerge support) into clean HTML.
+    Returns (html_str, plain_text_str).
+    """
+    if not docx_path.is_file():
+        return "", ""
+
+    try:
+        zf = zipfile.ZipFile(docx_path, "r")
+    except Exception:
+        return "", ""
+
+    with zf:
+        if "word/document.xml" not in zf.namelist():
+            return "", ""
+
+        # Map relationships (hyperlinks & embedded images)
+        rels = {}
+        if "word/_rels/document.xml.rels" in zf.namelist():
+            rel_root = ET.fromstring(zf.read("word/_rels/document.xml.rels"))
+            for rel in rel_root:
+                rid = rel.attrib.get("Id", "")
+                target = rel.attrib.get("Target", "")
+                rtype = rel.attrib.get("Type", "")
+                if rid:
+                    rels[rid] = (rtype, target)
+
+        media_dir = out_dir / "assets" / category / "docx_media" / slug
+
+        def export_media(target: str) -> str:
+            zip_member = target if target.startswith("word/") else f"word/{target.lstrip('/')}"
+            if zip_member not in zf.namelist():
+                return ""
+            fname = Path(zip_member).name
+            media_dir.mkdir(parents=True, exist_ok=True)
+            (media_dir / fname).write_bytes(zf.read(zip_member))
+            return f"./assets/{quote(category)}/docx_media/{quote(slug)}/{quote(fname)}"
+
+        def render_run(run_el) -> str:
+            parts = []
+            rpr = run_el.find(f"{{{W_NS}}}rPr")
+            is_bold = False
+            is_italic = False
+            is_under = False
+            if rpr is not None:
+                b_el = rpr.find(f"{{{W_NS}}}b")
+                if b_el is not None and b_el.attrib.get(f"{{{W_NS}}}val", "true") not in ("0", "false"):
+                    is_bold = True
+                i_el = rpr.find(f"{{{W_NS}}}i")
+                if i_el is not None and i_el.attrib.get(f"{{{W_NS}}}val", "true") not in ("0", "false"):
+                    is_italic = True
+                u_el = rpr.find(f"{{{W_NS}}}u")
+                if u_el is not None and u_el.attrib.get(f"{{{W_NS}}}val", "") not in ("none", "0", "false"):
+                    is_under = True
+
+            for child in run_el:
+                tag = child.tag.split("}")[-1]
+                if tag == "t":
+                    parts.append(html.escape(child.text or ""))
+                elif tag == "tab":
+                    parts.append("&emsp;")
+                elif tag in ("br", "cr"):
+                    parts.append("<br/>")
+                elif tag == "drawing":
+                    for blip in child.iter(f"{{{A_NS}}}blip"):
+                        embed_id = blip.attrib.get(f"{{{R_NS}}}embed", "")
+                        if embed_id in rels:
+                            _, target = rels[embed_id]
+                            img_url = export_media(target)
+                            if img_url:
+                                parts.append(
+                                    f'<img class="docx-img" src="{html.escape(img_url)}" alt="" loading="lazy" data-lightbox-img />'
+                                )
+
+            inner = "".join(parts)
+            if not inner:
+                return ""
+            if is_bold:
+                inner = f"<strong>{inner}</strong>"
+            if is_italic:
+                inner = f"<em>{inner}</em>"
+            if is_under:
+                inner = f"<u>{inner}</u>"
+            return inner
+
+        def render_paragraph(p_el, first_non_empty=False, inside_cell=False):
+            ppr = p_el.find(f"{{{W_NS}}}pPr")
+            style_val = ""
+            jc_val = ""
+            is_list = False
+            if ppr is not None:
+                ps = ppr.find(f"{{{W_NS}}}pStyle")
+                if ps is not None:
+                    style_val = ps.attrib.get(f"{{{W_NS}}}val", "")
+                jc = ppr.find(f"{{{W_NS}}}jc")
+                if jc is not None:
+                    jc_val = jc.attrib.get(f"{{{W_NS}}}val", "")
+                if ppr.find(f"{{{W_NS}}}numPr") is not None:
+                    is_list = True
+
+            segs = []
+            for child in p_el:
+                tag = child.tag.split("}")[-1]
+                if tag == "r":
+                    segs.append(render_run(child))
+                elif tag == "hyperlink":
+                    rid = child.attrib.get(f"{{{R_NS}}}id", "")
+                    href = rels[rid][1] if rid in rels else ""
+                    inner = "".join(render_run(r) for r in child.findall(f"{{{W_NS}}}r"))
+                    if href and href.startswith(("http://", "https://")):
+                        segs.append(
+                            f'<a class="md-link" href="{html.escape(href)}" target="_blank" rel="noopener noreferrer">{inner}</a>'
+                        )
+                    else:
+                        segs.append(inner)
+
+            content = "".join(segs).strip()
+            if not content:
+                return ""
+
+            align_style = ""
+            if jc_val in ("center", "right") and not inside_cell:
+                align_style = f' style="text-align:{jc_val}"'
+
+            if inside_cell:
+                return f"<p>{content}</p>"
+
+            sl = style_val.lower()
+            if "heading1" in sl or sl == "1" or (first_non_empty and len(re.sub(r"<[^>]+>", "", content)) <= 45):
+                return f'<h2 class="docx-h1"{align_style}>{content}</h2>'
+            if "heading2" in sl or sl == "2":
+                return f'<h3 class="docx-h2"{align_style}>{content}</h3>'
+            if "heading3" in sl or sl == "3":
+                return f'<h4 class="docx-h3"{align_style}>{content}</h4>'
+            if is_list:
+                return f'<p class="docx-li"{align_style}>• {content}</p>'
+            return f'<p class="docx-p"{align_style}>{content}</p>'
+
+        def render_table(tbl_el) -> str:
+            tr_els = tbl_el.findall(f"{{{W_NS}}}tr")
+            if not tr_els:
+                return ""
+
+            # Build normalized grid handling gridSpan (colspan) and vMerge (rowspan)
+            grid = []
+            for tr in tr_els:
+                row_cells = []
+                col_idx = 0
+                for tc in tr.findall(f"{{{W_NS}}}tc"):
+                    tcpr = tc.find(f"{{{W_NS}}}tcPr")
+                    colspan = 1
+                    vmerge = None  # None | 'restart' | 'continue'
+                    if tcpr is not None:
+                        gs = tcpr.find(f"{{{W_NS}}}gridSpan")
+                        if gs is not None:
+                            try:
+                                colspan = max(1, int(gs.attrib.get(f"{{{W_NS}}}val", "1")))
+                            except ValueError:
+                                colspan = 1
+                        vm = tcpr.find(f"{{{W_NS}}}vMerge")
+                        if vm is not None:
+                            v_val = vm.attrib.get(f"{{{W_NS}}}val", "continue")
+                            vmerge = "restart" if v_val == "restart" else "continue"
+
+                    p_htmls = [
+                        render_paragraph(p, inside_cell=True)
+                        for p in tc.findall(f"{{{W_NS}}}p")
+                    ]
+                    cell_html = "".join(x for x in p_htmls if x)
+                    cell_obj = {
+                        "col": col_idx,
+                        "colspan": colspan,
+                        "rowspan": 1,
+                        "vmerge": vmerge,
+                        "skip": vmerge == "continue",
+                        "html": cell_html,
+                    }
+                    row_cells.append(cell_obj)
+                    col_idx += colspan
+                grid.append(row_cells)
+
+            # Resolve vertical merges (rowspan) by tracking active anchor cell per column index
+            active_anchor = {}
+            for row_cells in grid:
+                for cell in row_cells:
+                    c_start = cell["col"]
+                    if cell["vmerge"] == "continue":
+                        anchor = active_anchor.get(c_start)
+                        if anchor is not None:
+                            anchor["rowspan"] += 1
+                            if cell["html"]:
+                                anchor["html"] += cell["html"]
+                        else:
+                            # Orphan continue without restart; render as normal cell
+                            cell["skip"] = False
+                    elif cell["vmerge"] == "restart":
+                        for c in range(c_start, c_start + cell["colspan"]):
+                            active_anchor[c] = cell
+                    else:
+                        for c in range(c_start, c_start + cell["colspan"]):
+                            active_anchor.pop(c, None)
+
+            # Emit HTML table
+            out = ['<div class="docx-table-wrap"><table class="docx-table">']
+            for r_idx, row_cells in enumerate(grid):
+                tag = "th" if r_idx == 0 else "td"
+                if r_idx == 0:
+                    out.append("<thead><tr>")
+                elif r_idx == 1:
+                    out.append("<tbody><tr>")
+                else:
+                    out.append("<tr>")
+
+                for cell in row_cells:
+                    if cell["skip"]:
+                        continue
+                    attrs = []
+                    if cell["colspan"] > 1:
+                        attrs.append(f'colspan="{cell["colspan"]}"')
+                    if cell["rowspan"] > 1:
+                        attrs.append(f'rowspan="{cell["rowspan"]}"')
+                    if cell["rowspan"] > 1 and r_idx > 0:
+                        attrs.append('class="docx-merged-cell"')
+                    attr_str = (" " + " ".join(attrs)) if attrs else ""
+                    out.append(f"<{tag}{attr_str}>{cell['html']}</{tag}>")
+
+                if r_idx == 0:
+                    out.append("</tr></thead>")
+                else:
+                    out.append("</tr>")
+
+            if len(grid) > 1:
+                out.append("</tbody>")
+            out.append("</table></div>")
+            return "".join(out)
+
+        root = ET.fromstring(zf.read("word/document.xml"))
+        body = root.find(f"{{{W_NS}}}body")
+        if body is None:
+            return "", ""
+
+        blocks = []
+        seen_first_p = False
+        for el in body:
+            tag = el.tag.split("}")[-1]
+            if tag == "p":
+                p_html = render_paragraph(el, first_non_empty=(not seen_first_p))
+                if p_html:
+                    seen_first_p = True
+                    blocks.append(p_html)
+            elif tag == "tbl":
+                t_html = render_table(el)
+                if t_html:
+                    blocks.append(t_html)
+
+        full_html = "\n".join(blocks)
+        plain = re.sub(r"<[^>]+>", " ", full_html)
+        plain = html.unescape(re.sub(r"\s+", " ", plain)).strip()
+        return full_html, plain
+
+
+# ============================================================================
+# Zero-Dependency Markdown -> HTML Renderer
+# ============================================================================
+
+class MarkdownRenderer:
     def __init__(self, category: str):
         self.category = category
         self.toc = []
         self.heading_counter = 0
 
-    def render(self, md: str) -> str:
-        # Normalize line endings
+    def render(self, md: str, collect_toc=True) -> str:
+        if not md:
+            return ""
         md = md.replace("\r\n", "\n").replace("\r", "\n")
-        return self._render_blocks(md.splitlines())
+        return self._render_blocks(md.splitlines(), allow_toc=collect_toc)
 
     def _next_heading_id(self, text: str) -> str:
         self.heading_counter += 1
@@ -255,7 +602,6 @@ class MarkdownRenderer:
             s = s[1:]
         if s.endswith("|"):
             s = s[:-1]
-        # Split by unescaped |
         cells = re.split(r"(?<!\\)\|", s)
         return [c.replace("\\|", "|").strip() for c in cells]
 
@@ -309,12 +655,10 @@ class MarkdownRenderer:
             line = lines[i]
             stripped = line.strip()
 
-            # Blank line
             if not stripped:
                 i += 1
                 continue
 
-            # HTML <details> block
             if re.match(r"^<details(?:\s+[^>]*)?>$", stripped, re.I):
                 open_attr = " open" if "open" in stripped.lower() else ""
                 i += 1
@@ -347,7 +691,6 @@ class MarkdownRenderer:
                 )
                 continue
 
-            # Fenced code block
             m_fence = re.match(r"^(\s*)```(.*)$", line)
             if m_fence:
                 lang = m_fence.group(2).strip()
@@ -357,17 +700,15 @@ class MarkdownRenderer:
                     code_lines.append(lines[i])
                     i += 1
                 if i < n:
-                    i += 1  # consume closing fence
+                    i += 1
                 out.append(self._render_code_block(lang, code_lines))
                 continue
 
-            # Horizontal rule
             if re.match(r"^(?:---+|___+|\*\*\*+)\s*$", stripped):
                 out.append('<hr class="md-hr" />')
                 i += 1
                 continue
 
-            # Heading
             m_head = re.match(r"^(#{1,6})\s+(.+?)\s*#*\s*$", stripped)
             if m_head:
                 level = len(m_head.group(1))
@@ -381,7 +722,6 @@ class MarkdownRenderer:
                 i += 1
                 continue
 
-            # Table (top-level or indented)
             if "|" in stripped and i + 1 < n and self._is_table_sep(lines[i + 1]):
                 header_line = lines[i]
                 sep_line = lines[i + 1]
@@ -393,7 +733,6 @@ class MarkdownRenderer:
                 out.append(self._render_table(header_line, sep_line, body_rows))
                 continue
 
-            # Blockquote
             if stripped.startswith(">"):
                 bq_lines = []
                 while i < n:
@@ -402,7 +741,6 @@ class MarkdownRenderer:
                         bq_lines.append(re.sub(r"^>\s?", "", s))
                         i += 1
                     elif not s:
-                        # Peek ahead to see if blockquote continues immediately after blank line
                         if i + 1 < n and lines[i + 1].strip().startswith(">"):
                             bq_lines.append("")
                             i += 1
@@ -414,13 +752,11 @@ class MarkdownRenderer:
                 out.append(f'<blockquote class="md-blockquote">{bq_html}</blockquote>')
                 continue
 
-            # Unordered or ordered list
             if re.match(r"^(\s*)(?:[-*+]|\d+\.)\s+", line):
                 list_html, i = self._parse_list(lines, i)
                 out.append(list_html)
                 continue
 
-            # Standalone image line
             m_img = re.match(r"^!\[([^\]]*)\]\(([^)]+)\)\s*$", stripped)
             if m_img:
                 alt = html.escape(m_img.group(1))
@@ -434,7 +770,6 @@ class MarkdownRenderer:
                 i += 1
                 continue
 
-            # Paragraph (collect consecutive text lines)
             para_lines = []
             while i < n:
                 cur = lines[i]
@@ -452,13 +787,12 @@ class MarkdownRenderer:
                     break
                 para_lines.append(cs)
                 i += 1
-            para_text = " ".join(para_lines)
-            out.append(f"<p>{self._render_inline(para_text)}</p>")
+            para_text = "<br/>".join(self._render_inline(p) for p in para_lines)
+            out.append(f"<p>{para_text}</p>")
 
         return "\n".join(out)
 
     def _parse_list(self, lines, start_idx):
-        """Parse nested ul/ol lists, supporting indented tables, code blocks, and continuation paragraphs inside list items."""
         n = len(lines)
         m_first = re.match(r"^(\s*)([-*+]|\d+\.)\s+(.*)$", lines[start_idx])
         base_indent = len(m_first.group(1))
@@ -470,13 +804,11 @@ class MarkdownRenderer:
         while i < n:
             line = lines[i]
             if not line.strip():
-                # Look ahead to see if list continues at same or deeper indent
                 j = i + 1
                 while j < n and not lines[j].strip():
                     j += 1
                 if j < n:
                     nxt = lines[j]
-                    nxt_indent = len(nxt) - len(nxt.lstrip(" "))
                     m_same = re.match(r"^(\s*)([-*+]|\d+\.)\s+", nxt)
                     if m_same and len(m_same.group(1)) == base_indent:
                         nxt_ordered = bool(re.match(r"^\d+\.$", m_same.group(2)))
@@ -496,11 +828,9 @@ class MarkdownRenderer:
             i += 1
             sub_lines = []
 
-            # Gather indented continuation lines belonging to this list item
             while i < n:
                 cur = lines[i]
                 if not cur.strip():
-                    # Check if next non-empty line is indented deeper than base_indent
                     j = i + 1
                     while j < n and not lines[j].strip():
                         j += 1
@@ -514,7 +844,6 @@ class MarkdownRenderer:
                     break
                 cur_indent = len(cur) - len(cur.lstrip(" "))
                 if cur_indent > base_indent:
-                    # Dedent by min(cur_indent, base_indent + 2)
                     strip_n = min(cur_indent, base_indent + 2)
                     sub_lines.append(cur[strip_n:])
                     i += 1
@@ -531,7 +860,6 @@ class MarkdownRenderer:
         return f'<{tag} class="md-list md-{tag}">{"".join(items_html)}</{tag}>', i
 
     def _render_inline(self, text: str) -> str:
-        """Render inline Markdown: code spans, images, links, autolinks, bold, italic, strikethrough."""
         tokens = []
 
         def stash(raw_html: str) -> str:
@@ -539,13 +867,11 @@ class MarkdownRenderer:
             tokens.append(raw_html)
             return f"\x00T{idx}\x00"
 
-        # 1. Inline code spans
         def repl_code(m):
             return stash(f'<code class="md-code">{html.escape(m.group(1))}</code>')
 
         text = re.sub(r"`([^`]+)`", repl_code, text)
 
-        # 2. Inline images
         def repl_img(m):
             alt = html.escape(m.group(1))
             src = resolve_asset_url(m.group(2), self.category)
@@ -555,15 +881,14 @@ class MarkdownRenderer:
 
         text = re.sub(r"!\[([^\]]*)\]\(([^)]+)\)", repl_img, text)
 
-        # 3. Markdown links [text](url)
         def repl_link(m):
             label = m.group(1)
             href = m.group(2).strip()
             if href.startswith("./assets/") or href.startswith("assets/"):
                 resolved = resolve_asset_url(href, self.category)
-                is_pdf = resolved.lower().endswith(".pdf")
-                cls = "md-link md-pdf-link" if is_pdf else "md-link"
-                icon = "📄 " if is_pdf else ""
+                is_doc = resolved.lower().endswith((".pdf", ".docx", ".doc", ".xlsx", ".pptx"))
+                cls = "md-link md-doc-link" if is_doc else "md-link"
+                icon = "📄 " if is_doc else ""
                 return stash(
                     f'<a class="{cls}" href="{html.escape(resolved)}" target="_blank" rel="noopener noreferrer">{icon}{html.escape(label)}</a>'
                 )
@@ -575,7 +900,6 @@ class MarkdownRenderer:
 
         text = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", repl_link, text)
 
-        # 4. Autolinks <https://...>
         def repl_autolink(m):
             url = m.group(1)
             return stash(
@@ -584,10 +908,8 @@ class MarkdownRenderer:
 
         text = re.sub(r"<(https?://[^>]+)>", repl_autolink, text)
 
-        # Escape remaining HTML safely
         text = html.escape(text)
 
-        # 5. Bare URLs (not already inside links)
         def repl_bare_url(m):
             url = m.group(0)
             trail = ""
@@ -603,18 +925,12 @@ class MarkdownRenderer:
 
         text = re.sub(r"https?://[^\s<>\x00]+", repl_bare_url, text)
 
-        # 6. Bold **...** and __...__
         text = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", text)
         text = re.sub(r"__([^_]+)__", r"<strong>\1</strong>", text)
-
-        # 7. Strikethrough ~~...~~
         text = re.sub(r"~~([^~]+)~~", r"<del>\1</del>", text)
-
-        # 8. Italic *...* and _..._ (avoid breaking snake_case words)
         text = re.sub(r"(?<!\*)\*([^*]+)\*(?!\*)", r"<em>\1</em>", text)
         text = re.sub(r"(?<![A-Za-z0-9_])_([^_]+)_(?![A-Za-z0-9_])", r"<em>\1</em>", text)
 
-        # Restore stashed tokens
         for idx, tok in enumerate(tokens):
             text = text.replace(f"\x00T{idx}\x00", tok)
 
@@ -622,11 +938,9 @@ class MarkdownRenderer:
 
 
 def make_slug(category: str, filename: str) -> str:
-    """Stable URL-friendly ID based on relative path."""
     stem = Path(filename).stem
     raw = f"{category}/{stem}"
     short_hash = hashlib.md5(raw.encode("utf-8")).hexdigest()[:8]
-    # Keep ASCII + date prefix readable if available
     m_date = re.match(r"^(\d{4}-\d{2}-\d{2})_", stem)
     date_part = m_date.group(1) if m_date else "doc"
     return f"{date_part}-{short_hash}"
@@ -639,15 +953,12 @@ def build_site(repo_root: Path, out_dir: Path, template_dir: Path):
     (out_dir / "data" / "posts").mkdir(parents=True, exist_ok=True)
     (out_dir / "assets").mkdir(parents=True, exist_ok=True)
 
-    # Copy static template files
     for item in template_dir.iterdir():
         if item.is_file():
             shutil.copy2(item, out_dir / item.name)
 
-    # Create .nojekyll so GitHub Pages serves everything directly
     (out_dir / ".nojekyll").write_text("", encoding="utf-8")
 
-    # Discover categories
     discovered_cats = []
     for entry in sorted(repo_root.iterdir()):
         if not entry.is_dir():
@@ -668,7 +979,6 @@ def build_site(repo_root: Path, out_dir: Path, template_dir: Path):
 
     for category in categories:
         cat_dir = repo_root / category
-        # Copy assets directory if present
         assets_dir = cat_dir / "assets"
         if assets_dir.is_dir():
             dest_assets = out_dir / "assets" / category
@@ -677,7 +987,7 @@ def build_site(repo_root: Path, out_dir: Path, template_dir: Path):
         for md_path in sorted(cat_dir.glob("*.md")):
             raw = md_path.read_text(encoding="utf-8")
             meta, body = parse_frontmatter(raw)
-            summary, clean_body = extract_summary(body)
+            summary, original_md, analysis_md = split_sections(body)
 
             title = meta.get("title") or md_path.stem
             date_str = meta.get("date") or ""
@@ -688,55 +998,90 @@ def build_site(repo_root: Path, out_dir: Path, template_dir: Path):
             source = meta.get("source") or ""
             tags = meta.get("tags") or []
 
-            subtype = classify_subtype(doc_type, source, body)
+            subtype = classify_subtype(doc_type, source)
             repo_slug, stars, language = extract_repo_meta(source, body)
+            slug = make_slug(category, md_path.name)
 
-            # Domain for web links
             domain = ""
-            if source.startswith("http://") or source.startswith("https://"):
+            if source.startswith(("http://", "https://")):
                 domain = urlparse(source).netloc.replace("www.", "")
 
-            # Thumbnail for image posts
-            thumbnail = ""
-            if subtype == "image":
-                if source.startswith("./assets/") or source.startswith("assets/"):
-                    thumbnail = resolve_asset_url(source, category)
-                else:
-                    m_img = re.search(r"!\[[^\]]*\]\(([^)]+)\)", body)
-                    if m_img:
-                        thumbnail = resolve_asset_url(m_img.group(1), category)
-
-            # PDF path & extra info
-            pdf_url = ""
-            pdf_meta = ""
-            if subtype == "pdf":
-                if source.startswith("./assets/") or source.startswith("assets/"):
-                    pdf_url = resolve_asset_url(source, category)
-                else:
-                    m_pdf = re.search(r"\[[^\]]+\]\((\./assets/[^)]+\.pdf)\)", body, re.I)
-                    if m_pdf:
-                        pdf_url = resolve_asset_url(m_pdf.group(1), category)
-                m_meta = re.search(r"\.pdf\)\s*（([^）]+)）", body)
-                if m_meta:
-                    pdf_meta = m_meta.group(1).strip()
-
-            # Check if source in body has external link for pdf/image posts
-            external_url = source if source.startswith("http") else ""
+            # External URL fallback (for file/image posts referencing an X/web source)
+            external_url = source if source.startswith(("http://", "https://")) else ""
             if not external_url:
                 m_orig = re.search(r"原(?:文链接|网址|出处)[：:]\s*<?(https?://[^\s>）)]+)", body)
                 if m_orig:
                     external_url = m_orig.group(1)
 
-            # Render Markdown to HTML
-            renderer = MarkdownRenderer(category)
-            content_html = renderer.render(clean_body)
+            # Image handling
+            thumbnail = ""
+            hero_images = []
+            if subtype == "image":
+                hero_images, original_md = extract_hero_images(original_md, category)
+                if source.startswith(("./assets/", "assets/")):
+                    src_url = resolve_asset_url(source, category)
+                    thumbnail = src_url
+                    if not any(im["src"] == src_url for im in hero_images):
+                        hero_images.insert(0, {"src": src_url, "alt": title})
+                elif hero_images:
+                    thumbnail = hero_images[0]["src"]
 
-            # Plain text for full-text search & read time
-            plain_text = strip_markdown_plain(clean_body)
-            char_count = len(plain_text)
-            read_minutes = max(1, round(char_count / 450))
+            # Document attachment handling (.pdf, .docx, etc.)
+            doc_url = ""
+            doc_ext = ""
+            doc_name = ""
+            doc_size = ""
+            doc_meta = ""
+            docx_html = ""
+            docx_plain = ""
+            doc_public_url = ""
 
-            slug = make_slug(category, md_path.name)
+            if subtype == "file":
+                rel_asset = ""
+                if source.startswith(("./assets/", "assets/")):
+                    rel_asset = source
+                else:
+                    m_doc = re.search(r"\[[^\]]+\]\((\./assets/[^)]+)\)", body)
+                    if m_doc:
+                        rel_asset = m_doc.group(1)
+
+                if rel_asset:
+                    fname = rel_asset.replace("./assets/", "").replace("assets/", "")
+                    disk_file = cat_dir / "assets" / fname
+                    doc_url = resolve_asset_url(rel_asset, category)
+                    doc_public_url = f"{PAGES_BASE_URL}/assets/{quote(category)}/{quote(fname)}"
+                    doc_name = fname
+                    doc_ext = Path(fname).suffix.lstrip(".").lower()
+                    if disk_file.is_file():
+                        doc_size = fmt_file_size(disk_file.stat().st_size)
+                    m_meta = re.search(r"\.[a-zA-Z0-9]+\)\s*（([^）]+)）", body)
+                    if m_meta:
+                        doc_meta = m_meta.group(1).strip()
+                    if doc_ext == "docx" and disk_file.is_file():
+                        docx_html, docx_plain = convert_docx_to_html(disk_file, category, slug, out_dir)
+
+            # Text handling: strip boilerplate preamble & keep raw copyable text
+            raw_text = ""
+            if subtype == "text":
+                original_md = clean_text_preamble(original_md)
+                raw_text = original_md
+
+            # Render primary original content & optional legacy analysis
+            orig_renderer = MarkdownRenderer(category)
+            original_html = orig_renderer.render(original_md, collect_toc=True)
+
+            analysis_renderer = MarkdownRenderer(category)
+            analysis_html = analysis_renderer.render(analysis_md, collect_toc=False) if analysis_md else ""
+
+            # Search plain text covers original content + docx content + legacy analysis
+            plain_parts = [
+                strip_markdown_plain(original_md),
+                docx_plain,
+                strip_markdown_plain(analysis_md),
+            ]
+            plain_text = " ".join(p for p in plain_parts if p).strip()
+            read_minutes = max(1, round(len(plain_text) / 450))
+
             rel_md_path = f"{category}/{md_path.name}"
             github_file_url = f"{REPO_URL}/blob/main/{quote(category)}/{quote(md_path.name)}"
 
@@ -760,29 +1105,35 @@ def build_site(repo_root: Path, out_dir: Path, template_dir: Path):
                 "tags": tags,
                 "summary": summary,
                 "thumbnail": thumbnail,
-                "pdfUrl": pdf_url,
-                "pdfMeta": pdf_meta,
+                "docUrl": doc_url,
+                "docPublicUrl": doc_public_url,
+                "docExt": doc_ext,
+                "docName": doc_name,
+                "docSize": doc_size,
+                "docMeta": doc_meta,
                 "readMinutes": read_minutes,
                 "relPath": rel_md_path,
                 "githubUrl": github_file_url,
-                "searchText": plain_text[:3000],
+                "searchText": plain_text[:4500],
             }
             posts.append(post_index_entry)
 
             post_detail = {
                 **{k: v for k, v in post_index_entry.items() if k != "searchText"},
-                "toc": renderer.toc,
-                "html": content_html,
+                "rawText": raw_text,
+                "images": hero_images,
+                "docxHtml": docx_html,
+                "originalHtml": original_html,
+                "analysisHtml": analysis_html,
+                "toc": orig_renderer.toc,
             }
             (out_dir / "data" / "posts" / f"{slug}.json").write_text(
                 json.dumps(post_detail, ensure_ascii=False), encoding="utf-8"
             )
 
-    # Sort posts newest first, then by category order and title
     cat_rank = {c: idx for idx, c in enumerate(categories)}
     posts.sort(key=lambda p: (p["date"], -cat_rank.get(p["category"], 99), p["title"]), reverse=True)
 
-    # Category counts
     cat_counts = Counter(p["category"] for p in posts)
     subtype_counts = Counter(p["subtype"] for p in posts)
 
@@ -792,7 +1143,7 @@ def build_site(repo_root: Path, out_dir: Path, template_dir: Path):
     index_payload = {
         "site": {
             "title": "OpenHub",
-            "subtitle": "个人知识库 · 智能内容归档与分析",
+            "subtitle": "个人知识库 · 智能内容归档",
             "repoUrl": REPO_URL,
             "builtAt": datetime.utcnow().strftime("%Y-%m-%d %H:%M UTC"),
             "totalPosts": len(posts),

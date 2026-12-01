@@ -106,13 +106,21 @@
     </div>
   </div>
 
-  <!-- Image Lightbox Modal -->
+  <!-- Image Lightbox Modal (with Zoom Controls) -->
   <div class="lightbox-backdrop" id="lightboxModal" hidden aria-hidden="true">
-    <button type="button" class="lightbox-close" id="lightboxClose" aria-label="关闭大图">✕</button>
-    <figure class="lightbox-figure">
-      <img id="lightboxImg" src="" alt="" />
-      <figcaption id="lightboxCaption"></figcaption>
-    </figure>
+    <div class="lightbox-toolbar">
+      <button type="button" class="lightbox-btn" id="lightboxZoomOut" aria-label="缩小" title="缩小">−</button>
+      <button type="button" class="lightbox-btn lightbox-zoom-label" id="lightboxZoomReset" title="重置缩放">100%</button>
+      <button type="button" class="lightbox-btn" id="lightboxZoomIn" aria-label="放大" title="放大">+</button>
+      <a class="lightbox-btn" id="lightboxOpenRaw" href="#" target="_blank" rel="noopener noreferrer" title="新标签打开原图">↗</a>
+      <button type="button" class="lightbox-btn lightbox-close-btn" id="lightboxClose" aria-label="关闭大图" title="关闭 (ESC)">✕</button>
+    </div>
+    <div class="lightbox-stage" id="lightboxStage">
+      <figure class="lightbox-figure">
+        <img id="lightboxImg" src="" alt="" />
+        <figcaption id="lightboxCaption"></figcaption>
+      </figure>
+    </div>
   </div>
 
   <!-- Heatmap floating tooltip -->

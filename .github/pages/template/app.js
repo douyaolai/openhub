@@ -15,8 +15,12 @@
     web: { label: '网页文章', short: '网页', icon: 'globe' },
     text: { label: '文字笔记', short: '文字', icon: 'text' },
     image: { label: '图片截图', short: '图片', icon: 'image' },
-    pdf: { label: 'PDF 文件', short: 'PDF', icon: 'pdf' }
+    file: { label: '文档附件', short: '文档', icon: 'file' }
   };
+
+  var PDFJS_CDN = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js';
+  var PDFJS_WORKER_CDN = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
+  var pdfjsLoadPromise = null;
 
   var state = {
     data: null,
@@ -25,16 +29,16 @@
     subtype: 'all',
     tag: '',
     query: '',
-    sort: 'latest', // 'latest' | 'grouped'
-    view: loadStorage('openhub-view', 'grid'), // 'grid' | 'list'
-    showAllHotTags: false,
+    sort: 'latest',
+    view: loadStorage('openhub-view', 'grid'),
     timelineDate: '',
     tagHubQuery: '',
-    tagHubSort: 'count', // 'count' | 'alpha'
+    tagHubSort: 'count',
     tagHubSelected: '',
     cmdOpen: false,
     cmdSelectedIdx: 0,
-    cmdItems: []
+    cmdItems: [],
+    lightboxZoom: 1
   };
 
   var appEl = document.getElementById('app');
@@ -45,8 +49,11 @@
   var cmdResultsEl = document.getElementById('cmdResults');
   var cmdCountEl = document.getElementById('cmdCount');
   var lightboxModalEl = document.getElementById('lightboxModal');
+  var lightboxStageEl = document.getElementById('lightboxStage');
   var lightboxImgEl = document.getElementById('lightboxImg');
   var lightboxCaptionEl = document.getElementById('lightboxCaption');
+  var lightboxZoomResetEl = document.getElementById('lightboxZoomReset');
+  var lightboxOpenRawEl = document.getElementById('lightboxOpenRaw');
   var heatmapTooltipEl = document.getElementById('heatmapTooltip');
 
   var tocObserver = null;
@@ -81,6 +88,31 @@
     return CATEGORY_COLORS[cat] || 'var(--cat-other)';
   }
 
+  function isMobileBrowser() {
+    return /Android|iPhone|iPad|iPod|MicroMessenger|Mobile/i.test(navigator.userAgent || '');
+  }
+
+  function isLocalhost() {
+    var h = window.location.hostname;
+    return h === 'localhost' || h === '127.0.0.1' || h === '0.0.0.0' || window.location.protocol === 'file:';
+  }
+
+  function postBadgeInfo(post) {
+    if (post.subtype === 'file') {
+      var ext = (post.docExt || '').toLowerCase();
+      if (ext === 'pdf') return { text: 'PDF', cls: 'is-pdf', icon: 'file' };
+      if (ext === 'docx' || ext === 'doc') return { text: 'DOCX', cls: 'is-docx', icon: 'file' };
+      if (ext) return { text: ext.toUpperCase(), cls: '', icon: 'file' };
+      return { text: '文档', cls: '', icon: 'file' };
+    }
+    var m = SUBTYPE_META[post.subtype] || SUBTYPE_META.text;
+    return {
+      text: m.short,
+      cls: post.subtype === 'github' ? 'is-github' : '',
+      icon: m.icon
+    };
+  }
+
   function subtypeIconSvg(kind) {
     if (kind === 'github') {
       return '<svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>';
@@ -91,7 +123,7 @@
     if (kind === 'image') {
       return '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2"/><circle cx="5.8" cy="6" r="1.1"/><path d="M3 11.5l3.2-3 2.5 2.4 1.8-1.6L13.5 12"/></svg>';
     }
-    if (kind === 'pdf') {
+    if (kind === 'file' || kind === 'pdf') {
       return '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 2h5.5L13 5.5V14H4V2z"/><path d="M9.5 2v3.5H13"/></svg>';
     }
     return '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 4h10M3 8h10M3 12h6.5" stroke-linecap="round"/></svg>';
@@ -203,8 +235,8 @@
      Card & List Row Renderers
      ======================================================================== */
   function renderCardHtml(post) {
-    var meta = SUBTYPE_META[post.subtype] || SUBTYPE_META.text;
-    var extUrl = post.externalUrl || post.pdfUrl || '';
+    var badge = postBadgeInfo(post);
+    var extUrl = post.externalUrl || post.docUrl || '';
     var thumbHtml = post.thumbnail
       ? '<div class="card-thumb-wrap"><img class="card-thumb" src="' + esc(post.thumbnail) + '" alt="' + esc(post.title) + '" loading="lazy" /></div>'
       : '';
@@ -218,7 +250,7 @@
     }).join('');
 
     var extHtml = extUrl
-      ? '<a class="ext-icon-link" href="' + esc(extUrl) + '" target="_blank" rel="noopener noreferrer" title="直达源链接" data-stop-card>' + extLinkSvg() + '</a>'
+      ? '<a class="ext-icon-link" href="' + esc(extUrl) + '" target="_blank" rel="noopener noreferrer" title="直达源链接 / 原件" data-stop-card>' + extLinkSvg() + '</a>'
       : '';
 
     return (
@@ -230,8 +262,8 @@
           '</span>' +
           '<span class="card-right-meta">' +
             starHtml +
-            '<span class="type-badge' + (post.subtype === 'github' ? ' is-github' : '') + '">' +
-              subtypeIconSvg(meta.icon) + esc(meta.short) +
+            '<span class="type-badge ' + badge.cls + '">' +
+              subtypeIconSvg(badge.icon) + esc(badge.text) +
             '</span>' +
             '<span class="card-date">' + esc(post.date.slice(5)) + '</span>' +
           '</span>' +
@@ -248,13 +280,13 @@
   }
 
   function renderListRowHtml(post) {
-    var meta = SUBTYPE_META[post.subtype] || SUBTYPE_META.text;
-    var extUrl = post.externalUrl || post.pdfUrl || '';
+    var badge = postBadgeInfo(post);
+    var extUrl = post.externalUrl || post.docUrl || '';
     var starHtml = post.stars
       ? '<span class="star-chip">' + starSvg() + esc(post.stars) + '</span>'
       : '';
     var extHtml = extUrl
-      ? '<a class="ext-icon-link" href="' + esc(extUrl) + '" target="_blank" rel="noopener noreferrer" title="直达源链接" data-stop-card>' + extLinkSvg() + '</a>'
+      ? '<a class="ext-icon-link" href="' + esc(extUrl) + '" target="_blank" rel="noopener noreferrer" title="直达源链接 / 原件" data-stop-card>' + extLinkSvg() + '</a>'
       : '<span></span>';
 
     return (
@@ -267,7 +299,7 @@
         '</div>' +
         '<div class="list-badges">' +
           starHtml +
-          '<span class="type-badge">' + subtypeIconSvg(meta.icon) + esc(meta.short) + '</span>' +
+          '<span class="type-badge ' + badge.cls + '">' + subtypeIconSvg(badge.icon) + esc(badge.text) + '</span>' +
         '</div>' +
         extHtml +
       '</div>'
@@ -337,7 +369,6 @@
     var filtered = getFilteredPosts();
     var githubCount = state.data.subtypes.github || 0;
 
-    // Category tabs
     var catTabsHtml =
       '<button type="button" class="cat-tab' + (state.category === 'all' ? ' active' : '') + '" data-cat="all">' +
         '<span>全部</span><span class="tab-count">' + site.totalPosts + '</span>' +
@@ -352,8 +383,7 @@
         );
       }).join('');
 
-    // Subtype chips
-    var subtypes = ['all', 'github', 'web', 'text', 'image', 'pdf'];
+    var subtypes = ['all', 'github', 'web', 'text', 'image', 'file'];
     var subtypeHtml = subtypes.map(function (st) {
       var label = st === 'all' ? '全部类型' : SUBTYPE_META[st].label;
       var cnt = st === 'all' ? site.totalPosts : (state.data.subtypes[st] || 0);
@@ -366,9 +396,7 @@
       );
     }).join('');
 
-    // Hot tags
-    var hotLimit = state.showAllHotTags ? 28 : 12;
-    var hotTagsHtml = state.data.tags.slice(0, hotLimit).map(function (t) {
+    var hotTagsHtml = state.data.tags.slice(0, 12).map(function (t) {
       var active = state.tag === t.name ? ' active' : '';
       return (
         '<button type="button" class="tag-pill' + active + '" data-hot-tag="' + esc(t.name) + '">' +
@@ -392,7 +420,7 @@
       '<section class="hero-strip">' +
         '<div>' +
           '<h1 class="hero-title">知识库总览</h1>' +
-          '<p class="hero-subtitle">按行业沉淀的开源项目、文章、观点与附件笔记，随 Git Push 自动更新。</p>' +
+          '<p class="hero-subtitle">按行业沉淀的开源项目、文章、原稿笔记与 PDF/Word 文档，随 Git Push 自动更新。</p>' +
         '</div>' +
         '<div class="hero-stats">' +
           '<div class="stat-item"><span class="stat-value">' + site.totalPosts + '</span><span class="stat-label">篇归档</span></div>' +
@@ -580,10 +608,8 @@
     var activeDays = Object.keys(activity).sort();
     var maxCount = Math.max.apply(null, [1].concat(activeDays.map(function (d) { return activity[d]; })));
 
-    // Build 52-week (1 year) heatmap ending on Saturday of latestDate's week
     var anchorStr = state.data.site.latestDate || fmtDateISO(new Date());
     var anchorDate = new Date(anchorStr + 'T00:00:00');
-    // Move to end of week (Saturday = 6)
     var endDate = new Date(anchorDate);
     endDate.setDate(endDate.getDate() + (6 - endDate.getDay()));
 
@@ -620,7 +646,6 @@
       return '<span class="heatmap-month-label" style="left:' + leftPx + 'px">' + m.label + '</span>';
     }).join('');
 
-    // Category distribution bar
     var total = state.data.site.totalPosts || 1;
     var distBarHtml = state.data.categories.map(function (c) {
       var pct = ((c.count / total) * 100).toFixed(2);
@@ -637,7 +662,6 @@
       );
     }).join('');
 
-    // Group posts by date
     var groupedByDate = {};
     state.data.posts.forEach(function (p) {
       if (state.timelineDate && p.date !== state.timelineDate) return;
@@ -706,7 +730,6 @@
       dateFilterBanner +
       '<section class="timeline-feed">' + timelineHtml + '</section>';
 
-    // Bind heatmap hover & click
     appEl.querySelectorAll('[data-heat-date]').forEach(function (cell) {
       var dt = cell.getAttribute('data-heat-date');
       var cnt = Number(cell.getAttribute('data-heat-count'));
@@ -845,7 +868,81 @@
   }
 
   /* ========================================================================
-     Article Detail View (#/post/<id>)
+     Lazy PDF.js Renderer (Mobile / Compat Mode)
+     ======================================================================== */
+  function loadPdfJs() {
+    if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+    if (pdfjsLoadPromise) return pdfjsLoadPromise;
+    pdfjsLoadPromise = new Promise(function (resolve, reject) {
+      var script = document.createElement('script');
+      script.src = PDFJS_CDN;
+      script.async = true;
+      script.onload = function () {
+        if (window.pdfjsLib) {
+          window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER_CDN;
+          resolve(window.pdfjsLib);
+        } else {
+          reject(new Error('PDF.js failed to initialize'));
+        }
+      };
+      script.onerror = function () {
+        pdfjsLoadPromise = null;
+        reject(new Error('无法加载 PDF.js 组件（请检查网络或使用原生预览/下载）'));
+      };
+      document.head.appendChild(script);
+    });
+    return pdfjsLoadPromise;
+  }
+
+  function renderPdfWithCanvas(container, pdfUrl) {
+    container.innerHTML =
+      '<div class="pdfjs-container"><div class="pdfjs-status">正在加载兼容模式 PDF 渲染器...</div></div>';
+    var inner = container.querySelector('.pdfjs-container');
+
+    loadPdfJs()
+      .then(function (pdfjsLib) {
+        return pdfjsLib.getDocument(pdfUrl).promise;
+      })
+      .then(function (pdf) {
+        inner.innerHTML = '';
+        var total = pdf.numPages;
+        var scale = Math.min(window.devicePixelRatio || 1.5, 2) * 1.25;
+
+        function renderPage(num) {
+          if (num > total) return;
+          pdf.getPage(num).then(function (page) {
+            var viewport = page.getViewport({ scale: scale });
+            var wrap = document.createElement('div');
+            wrap.className = 'pdfjs-page-wrap';
+            var canvas = document.createElement('canvas');
+            canvas.width = viewport.width;
+            canvas.height = viewport.height;
+            var footer = document.createElement('div');
+            footer.className = 'pdfjs-page-num';
+            footer.textContent = '第 ' + num + ' / ' + total + ' 页';
+            wrap.appendChild(canvas);
+            wrap.appendChild(footer);
+            inner.appendChild(wrap);
+
+            var ctx = canvas.getContext('2d');
+            page.render({ canvasContext: ctx, viewport: viewport }).promise.then(function () {
+              renderPage(num + 1);
+            });
+          });
+        }
+        renderPage(1);
+      })
+      .catch(function (err) {
+        inner.innerHTML =
+          '<div class="pdfjs-status">' +
+            '<p>' + esc(err.message) + '</p>' +
+            '<a class="btn-primary" href="' + esc(pdfUrl) + '" target="_blank" rel="noopener noreferrer">新标签直接打开 PDF ↗</a>' +
+          '</div>';
+      });
+  }
+
+  /* ========================================================================
+     Article Detail View (#/post/<id>) — Primary Original Content First
      ======================================================================== */
   function findRelatedPosts(current) {
     var curTags = {};
@@ -880,7 +977,7 @@
     }
 
     appEl.innerHTML =
-      '<div class="loading-shell"><div class="spinner"></div><span>正在加载归档正文...</span></div>';
+      '<div class="loading-shell"><div class="spinner"></div><span>正在加载归档内容...</span></div>';
 
     fetch('./data/posts/' + encodeURIComponent(postId) + '.json')
       .then(function (res) {
@@ -901,50 +998,158 @@
       });
   }
 
+  function buildPrimaryStageHtml(post) {
+    // 1. Text Note Editorial Card
+    if (post.subtype === 'text') {
+      var charCount = (post.rawText || '').replace(/\s+/g, '').length;
+      return (
+        '<section class="note-stage">' +
+          '<div class="stage-toolbar">' +
+            '<div class="stage-toolbar-left">' +
+              subtypeIconSvg('text') +
+              '<span>原稿内容</span>' +
+              '<span class="stage-meta-muted">' + charCount + ' 字</span>' +
+            '</div>' +
+            '<div class="stage-toolbar-right">' +
+              '<button type="button" class="stage-btn" id="copyRawTextBtn">复制原文</button>' +
+            '</div>' +
+          '</div>' +
+          '<div class="note-stage-body prose">' + (post.originalHtml || '<p>（无正文内容）</p>') + '</div>' +
+        '</section>'
+      );
+    }
+
+    // 2. Image Hero Media Stage
+    if (post.subtype === 'image') {
+      var imgs = post.images || [];
+      var firstImg = imgs[0];
+      var mediaHtml = imgs.length
+        ? '<section class="media-stage">' +
+            '<div class="stage-toolbar">' +
+              '<div class="stage-toolbar-left">' +
+                subtypeIconSvg('image') +
+                '<span>原图展示</span>' +
+                '<span class="stage-meta-muted">点击图片可全屏缩放查看</span>' +
+              '</div>' +
+              (firstImg
+                ? '<div class="stage-toolbar-right">' +
+                    '<button type="button" class="stage-btn" id="openHeroLightboxBtn">全屏放大</button>' +
+                    '<a class="stage-btn" href="' + esc(firstImg.src) + '" target="_blank" rel="noopener noreferrer">新标签原图 ↗</a>' +
+                    '<a class="stage-btn" href="' + esc(firstImg.src) + '" download>下载原图</a>' +
+                  '</div>'
+                : '') +
+            '</div>' +
+            '<div class="media-stage-canvas">' +
+              imgs.map(function (im) {
+                return (
+                  '<figure class="media-stage-item">' +
+                    '<img src="' + esc(im.src) + '" alt="' + esc(im.alt) + '" data-lightbox-img />' +
+                    (im.alt ? '<figcaption>' + esc(im.alt) + '</figcaption>' : '') +
+                  '</figure>'
+                );
+              }).join('') +
+            '</div>' +
+          '</section>'
+        : '';
+
+      var extraNotes = post.originalHtml
+        ? '<div class="prose" id="articleProse">' + post.originalHtml + '</div>'
+        : '';
+
+      return mediaHtml + extraNotes;
+    }
+
+    // 3. File Online Document Viewer (PDF & Word .docx)
+    if (post.subtype === 'file' && post.docUrl) {
+      var ext = (post.docExt || '').toLowerCase();
+      var extUpper = ext ? ext.toUpperCase() : 'FILE';
+      var extCls = ext === 'pdf' ? 'is-pdf' : (ext === 'docx' || ext === 'doc' ? 'is-docx' : '');
+      var metaParts = [post.docSize, post.docMeta].filter(Boolean).join(' · ');
+
+      var modeSwitchHtml = '';
+      var bodyHtml = '';
+
+      if (ext === 'pdf') {
+        var preferCompat = isMobileBrowser();
+        modeSwitchHtml =
+          '<div class="segmented" role="group" aria-label="PDF 预览模式">' +
+            '<button type="button" class="seg-btn' + (!preferCompat ? ' active' : '') + '" data-pdf-mode="native">原生预览</button>' +
+            '<button type="button" class="seg-btn' + (preferCompat ? ' active' : '') + '" data-pdf-mode="compat">兼容模式</button>' +
+          '</div>';
+        bodyHtml = !preferCompat
+          ? '<iframe class="pdf-embed-frame" src="' + esc(post.docUrl) + '#view=FitH&toolbar=1" title="' + esc(post.title) + '"></iframe>'
+          : '<div class="pdfjs-container"><div class="pdfjs-status">正在初始化兼容模式阅读器...</div></div>';
+      } else if (ext === 'docx' && post.docxHtml) {
+        modeSwitchHtml =
+          '<div class="segmented" role="group" aria-label="Word 预览模式">' +
+            '<button type="button" class="seg-btn active" data-docx-mode="web">高清网页版</button>' +
+            '<button type="button" class="seg-btn" data-docx-mode="office">Office 原版</button>' +
+          '</div>';
+        bodyHtml =
+          '<div class="docx-paper-wrap"><div class="docx-paper">' + post.docxHtml + '</div></div>';
+      } else {
+        bodyHtml =
+          '<div class="office-notice">' +
+            '<p>该格式（.' + esc(extUpper) + '）暂不支持直接内嵌渲染，请点击下载或新标签打开查看原件。</p>' +
+            '<a class="btn-primary" href="' + esc(post.docUrl) + '" download>下载原件</a>' +
+          '</div>';
+      }
+
+      var viewerHtml =
+        '<section class="doc-viewer" id="docViewer">' +
+          '<div class="stage-toolbar">' +
+            '<div class="stage-toolbar-left">' +
+              '<span class="doc-ext-pill ' + extCls + '">' + esc(extUpper) + '</span>' +
+              '<span>' + esc(post.docName || post.title) + '</span>' +
+              (metaParts ? '<span class="stage-meta-muted">' + esc(metaParts) + '</span>' : '') +
+            '</div>' +
+            '<div class="stage-toolbar-right">' +
+              modeSwitchHtml +
+              '<button type="button" class="stage-btn" id="toggleViewerFullscreen">全屏</button>' +
+              (ext === 'pdf'
+                ? '<a class="stage-btn" href="' + esc(post.docUrl) + '" target="_blank" rel="noopener noreferrer">新标签 ↗</a>'
+                : '') +
+              '<a class="stage-btn" href="' + esc(post.docUrl) + '" download>下载原件</a>' +
+            '</div>' +
+          '</div>' +
+          '<div class="doc-viewer-body" id="docViewerBody">' + bodyHtml + '</div>' +
+        '</section>';
+
+      var fileMetaNotes = post.originalHtml
+        ? '<div class="prose" id="articleProse">' + post.originalHtml + '</div>'
+        : '';
+
+      return viewerHtml + fileMetaNotes;
+    }
+
+    // 4. URL / GitHub / Fallback
+    return '<div class="prose" id="articleProse">' + (post.originalHtml || '') + '</div>';
+  }
+
   function mountArticle(post) {
     document.title = post.title + ' · OpenHub';
-    var meta = SUBTYPE_META[post.subtype] || SUBTYPE_META.text;
-    var hasToc = post.toc && post.toc.length > 0;
+    var badge = postBadgeInfo(post);
+    var hasToc = post.toc && post.toc.length >= 2;
 
-    // Action buttons
     var actionsHtml = '';
     if (post.externalUrl) {
       var ctaLabel = post.subtype === 'github' ? '访问 GitHub 仓库' : '打开原链接';
       actionsHtml +=
         '<a href="' + esc(post.externalUrl) + '" target="_blank" rel="noopener noreferrer" class="btn-primary">' +
-          subtypeIconSvg(meta.icon) + '<span>' + ctaLabel + '</span>' + extLinkSvg() +
+          subtypeIconSvg(badge.icon) + '<span>' + ctaLabel + '</span>' + extLinkSvg() +
         '</a>';
     }
-    if (post.pdfUrl) {
+    if (post.docUrl) {
       actionsHtml +=
-        '<a href="' + esc(post.pdfUrl) + '" target="_blank" rel="noopener noreferrer" class="btn-primary">' +
-          subtypeIconSvg('pdf') + '<span>在线预览 PDF</span>' + extLinkSvg() +
-        '</a>' +
-        '<a href="' + esc(post.pdfUrl) + '" download class="btn-secondary">下载原件</a>';
+        '<a href="' + esc(post.docUrl) + '" download class="btn-secondary">' +
+          subtypeIconSvg('file') + '<span>下载 ' + esc((post.docExt || '原件').toUpperCase()) + '</span>' +
+        '</a>';
     }
     actionsHtml +=
       '<a href="' + esc(post.githubUrl) + '" target="_blank" rel="noopener noreferrer" class="btn-secondary">' +
         '<span>查看 Markdown 源文件</span>' + extLinkSvg() +
       '</a>';
 
-    // PDF Banner
-    var pdfBannerHtml = post.pdfUrl
-      ? '<div class="pdf-banner">' +
-          '<div class="pdf-banner-info">' +
-            '<span class="pdf-icon-box">PDF</span>' +
-            '<div>' +
-              '<div style="font-weight:600;font-size:13.5px">' + esc(post.title) + '.pdf</div>' +
-              '<div style="font-size:12px;color:var(--text-muted)">' + esc(post.pdfMeta || '本地归档 PDF 原件') + '</div>' +
-            '</div>' +
-          '</div>' +
-          '<div style="display:flex;gap:8px">' +
-            '<a href="' + esc(post.pdfUrl) + '" target="_blank" rel="noopener noreferrer" class="btn-secondary">新标签打开 ↗</a>' +
-            '<a href="' + esc(post.pdfUrl) + '" download class="btn-secondary">下载</a>' +
-          '</div>' +
-        '</div>'
-      : '';
-
-    // Summary Callout
     var summaryHtml = post.summary
       ? '<div class="summary-callout">' +
           '<div class="summary-callout-label">一句话摘要</div>' +
@@ -952,7 +1157,18 @@
         '</div>'
       : '';
 
-    // TOC
+    var primaryStageHtml = buildPrimaryStageHtml(post);
+
+    var legacyAnalysisHtml = post.analysisHtml
+      ? '<details class="md-details legacy-analysis">' +
+          '<summary class="md-summary">' +
+            '<span>历史归档附带：AI 核心分析与要点（点击展开）</span>' +
+            '<svg class="details-chevron" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M6 4l4 4-4 4" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
+          '</summary>' +
+          '<div class="md-details-body prose">' + post.analysisHtml + '</div>' +
+        '</details>'
+      : '';
+
     var tocHtml = hasToc
       ? '<aside class="article-toc" aria-label="文章目录">' +
           '<div class="toc-title">本页目录</div>' +
@@ -964,12 +1180,10 @@
         '</aside>'
       : '';
 
-    // Tags
     var tagsHtml = post.tags.map(function (t) {
       return '<a href="#/tags?tag=' + encodeURIComponent(t) + '" class="tag-pill">#' + esc(t) + '</a>';
     }).join('');
 
-    // Related posts
     var related = findRelatedPosts(post);
     var relatedHtml = related.length
       ? '<section class="related-section">' +
@@ -983,6 +1197,8 @@
     if (post.stars) repoChips += '<span class="star-chip">' + starSvg() + esc(post.stars) + '</span>';
     if (post.language) repoChips += '<span class="type-badge">' + esc(post.language) + '</span>';
 
+    var isWideStage = !hasToc && (post.subtype === 'file' || post.subtype === 'image');
+
     appEl.innerHTML =
       '<div class="article-nav-top">' +
         '<div class="breadcrumb">' +
@@ -992,23 +1208,22 @@
         '</div>' +
       '</div>' +
 
-      '<div class="article-layout' + (hasToc ? '' : ' no-toc') + '">' +
+      '<div class="article-layout' + (hasToc ? '' : ' no-toc') + (isWideStage ? ' wide-stage' : '') + '">' +
         '<article class="article-main">' +
           '<header class="article-header">' +
             '<div class="article-meta-row">' +
               '<span class="card-cat-badge"><span class="cat-dot" style="--cat-color:' + catColor(post.category) + '"></span>' + esc(post.category) + '</span>' +
-              '<span class="type-badge">' + subtypeIconSvg(meta.icon) + esc(meta.label) + '</span>' +
+              '<span class="type-badge ' + badge.cls + '">' + subtypeIconSvg(badge.icon) + esc(badge.text) + '</span>' +
               repoChips +
               '<span class="card-date">' + esc(post.date) + '</span>' +
-              '<span class="card-date">约 ' + post.readMinutes + ' 分钟阅读</span>' +
             '</div>' +
             '<h1 class="article-title">' + esc(post.title) + '</h1>' +
             '<div class="article-actions">' + actionsHtml + '</div>' +
           '</header>' +
 
           summaryHtml +
-          pdfBannerHtml +
-          '<div class="prose" id="articleProse">' + post.html + '</div>' +
+          primaryStageHtml +
+          legacyAnalysisHtml +
 
           '<footer class="article-footer">' +
             '<div class="article-tags-row">' + tagsHtml + '</div>' +
@@ -1020,7 +1235,7 @@
 
     window.scrollTo({ top: 0, behavior: 'instant' });
 
-    // Breadcrumb category filter shortcut
+    // Bind interactive controls
     var bcCat = document.getElementById('breadcrumbCat');
     if (bcCat) {
       bcCat.addEventListener('click', function (e) {
@@ -1030,7 +1245,101 @@
       });
     }
 
-    // Smooth TOC anchor click (without breaking hash route)
+    // Copy raw text button
+    var copyRawBtn = document.getElementById('copyRawTextBtn');
+    if (copyRawBtn) {
+      copyRawBtn.addEventListener('click', function () {
+        navigator.clipboard.writeText(post.rawText || '').then(function () {
+          copyRawBtn.textContent = '已复制 ✓';
+          setTimeout(function () { copyRawBtn.textContent = '复制原文'; }, 1600);
+        });
+      });
+    }
+
+    // Hero image fullscreen button
+    var heroLbBtn = document.getElementById('openHeroLightboxBtn');
+    if (heroLbBtn && post.images && post.images[0]) {
+      heroLbBtn.addEventListener('click', function () {
+        openLightbox(post.images[0].src, post.images[0].alt || post.title);
+      });
+    }
+
+    // Document viewer fullscreen toggle
+    var docViewerEl = document.getElementById('docViewer');
+    var fsBtn = document.getElementById('toggleViewerFullscreen');
+    if (docViewerEl && fsBtn) {
+      fsBtn.addEventListener('click', function () {
+        var on = docViewerEl.classList.toggle('is-fullscreen');
+        fsBtn.textContent = on ? '退出全屏' : '全屏';
+        document.body.style.overflow = on ? 'hidden' : '';
+      });
+    }
+
+    // PDF mode toggle (Native iframe vs PDF.js compat canvas)
+    var viewerBody = document.getElementById('docViewerBody');
+    if (post.subtype === 'file' && post.docExt === 'pdf' && viewerBody) {
+      if (isMobileBrowser()) {
+        renderPdfWithCanvas(viewerBody, post.docUrl);
+      }
+      appEl.querySelectorAll('[data-pdf-mode]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var mode = btn.getAttribute('data-pdf-mode');
+          appEl.querySelectorAll('[data-pdf-mode]').forEach(function (b) {
+            b.classList.toggle('active', b === btn);
+          });
+          if (mode === 'compat') {
+            renderPdfWithCanvas(viewerBody, post.docUrl);
+          } else {
+            viewerBody.innerHTML =
+              '<iframe class="pdf-embed-frame" src="' + esc(post.docUrl) + '#view=FitH&toolbar=1" title="' + esc(post.title) + '"></iframe>';
+          }
+        });
+      });
+    }
+
+    // DOCX mode toggle (High-fidelity HTML vs Office Online)
+    if (post.subtype === 'file' && post.docExt === 'docx' && viewerBody) {
+      appEl.querySelectorAll('[data-docx-mode]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var mode = btn.getAttribute('data-docx-mode');
+          appEl.querySelectorAll('[data-docx-mode]').forEach(function (b) {
+            b.classList.toggle('active', b === btn);
+          });
+          if (mode === 'web') {
+            viewerBody.innerHTML =
+              '<div class="docx-paper-wrap"><div class="docx-paper">' + post.docxHtml + '</div></div>';
+            bindLightboxTriggers(viewerBody);
+          } else {
+            if (isLocalhost()) {
+              viewerBody.innerHTML =
+                '<div class="office-notice">' +
+                  '<p>微软 Office Online 预览需要公网可访问的 HTTPS 地址，在本地预览环境下无法直接加载；推送到 GitHub Pages 后即可自动启用。</p>' +
+                  '<div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center">' +
+                    '<button type="button" class="btn-primary" id="backToWebDocx">切回高清网页版</button>' +
+                    (post.docPublicUrl
+                      ? '<a class="btn-secondary" href="https://view.officeapps.live.com/op/view.aspx?src=' + encodeURIComponent(post.docPublicUrl) + '" target="_blank" rel="noopener noreferrer">打开线上 Office 预览 ↗</a>'
+                      : '') +
+                  '</div>' +
+                '</div>';
+              var backBtn = document.getElementById('backToWebDocx');
+              if (backBtn) {
+                backBtn.addEventListener('click', function () {
+                  var webBtn = appEl.querySelector('[data-docx-mode="web"]');
+                  if (webBtn) webBtn.click();
+                });
+              }
+            } else {
+              var absDocUrl = new URL(post.docUrl, window.location.href).href;
+              var embedSrc = 'https://view.officeapps.live.com/op/embed.aspx?src=' + encodeURIComponent(absDocUrl);
+              viewerBody.innerHTML =
+                '<iframe class="office-embed-frame" src="' + esc(embedSrc) + '" title="' + esc(post.title) + '"></iframe>';
+            }
+          }
+        });
+      });
+    }
+
+    // TOC smooth scroll & spy
     appEl.querySelectorAll('[data-toc-id]').forEach(function (link) {
       link.addEventListener('click', function (e) {
         e.preventDefault();
@@ -1039,7 +1348,6 @@
       });
     });
 
-    // TOC scroll-spy
     if (hasToc && 'IntersectionObserver' in window) {
       var headings = post.toc.map(function (h) { return document.getElementById(h.id); }).filter(Boolean);
       tocObserver = new IntersectionObserver(function (entries) {
@@ -1067,14 +1375,16 @@
       });
     });
 
-    // Lightbox for images
-    appEl.querySelectorAll('[data-lightbox-img]').forEach(function (img) {
+    bindLightboxTriggers(appEl);
+    bindCardInteractions(appEl);
+  }
+
+  function bindLightboxTriggers(root) {
+    root.querySelectorAll('[data-lightbox-img]').forEach(function (img) {
       img.addEventListener('click', function () {
         openLightbox(img.getAttribute('src'), img.getAttribute('alt') || '');
       });
     });
-
-    bindCardInteractions(appEl);
   }
 
   /* ========================================================================
@@ -1156,8 +1466,7 @@
 
     cmdResultsEl.querySelectorAll('[data-cmd-idx]').forEach(function (btn) {
       btn.addEventListener('click', function () {
-        var idx = Number(btn.getAttribute('data-cmd-idx'));
-        selectCmdItem(idx);
+        selectCmdItem(Number(btn.getAttribute('data-cmd-idx')));
       });
       btn.addEventListener('mouseenter', function () {
         state.cmdSelectedIdx = Number(btn.getAttribute('data-cmd-idx'));
@@ -1183,12 +1492,22 @@
   }
 
   /* ========================================================================
-     Lightbox
+     Lightbox (with Zoom Controls)
      ======================================================================== */
+  function setLightboxZoom(z) {
+    state.lightboxZoom = Math.min(3, Math.max(0.5, Math.round(z * 100) / 100));
+    lightboxImgEl.style.transform = 'scale(' + state.lightboxZoom + ')';
+    if (lightboxZoomResetEl) {
+      lightboxZoomResetEl.textContent = Math.round(state.lightboxZoom * 100) + '%';
+    }
+  }
+
   function openLightbox(src, caption) {
     lightboxImgEl.src = src;
     lightboxImgEl.alt = caption;
     lightboxCaptionEl.textContent = caption;
+    if (lightboxOpenRawEl) lightboxOpenRawEl.href = src;
+    setLightboxZoom(1);
     lightboxModalEl.hidden = false;
     lightboxModalEl.setAttribute('aria-hidden', 'false');
     document.body.style.overflow = 'hidden';
@@ -1198,6 +1517,7 @@
     lightboxModalEl.hidden = true;
     lightboxModalEl.setAttribute('aria-hidden', 'true');
     lightboxImgEl.src = '';
+    setLightboxZoom(1);
     document.body.style.overflow = '';
   }
 
@@ -1206,6 +1526,7 @@
      ======================================================================== */
   function renderRoute() {
     if (!state.data) return;
+    document.body.style.overflow = '';
     var route = parseRoute();
     if (route.path === '/' || route.path === '') {
       renderHome();
@@ -1223,7 +1544,6 @@
   }
 
   function initGlobalListeners() {
-    // Platform-appropriate shortcut hint
     var isMac = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
     var kbdEl = document.getElementById('searchShortcutKbd');
     if (kbdEl && !isMac) kbdEl.textContent = 'Ctrl K';
@@ -1253,12 +1573,27 @@
     });
 
     document.getElementById('lightboxClose').addEventListener('click', closeLightbox);
-    lightboxModalEl.addEventListener('click', function (e) {
-      if (e.target === lightboxModalEl) closeLightbox();
+    document.getElementById('lightboxZoomIn').addEventListener('click', function () {
+      setLightboxZoom(state.lightboxZoom + 0.25);
+    });
+    document.getElementById('lightboxZoomOut').addEventListener('click', function () {
+      setLightboxZoom(state.lightboxZoom - 0.25);
+    });
+    document.getElementById('lightboxZoomReset').addEventListener('click', function () {
+      setLightboxZoom(1);
     });
 
+    lightboxStageEl.addEventListener('click', function (e) {
+      if (e.target === lightboxStageEl) closeLightbox();
+    });
+    lightboxStageEl.addEventListener('wheel', function (e) {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        setLightboxZoom(state.lightboxZoom + (e.deltaY < 0 ? 0.15 : -0.15));
+      }
+    }, { passive: false });
+
     document.addEventListener('keydown', function (e) {
-      // Open search: Cmd+K / Ctrl+K or '/' outside inputs
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         if (state.cmdOpen) closeSearchModal();
@@ -1268,6 +1603,14 @@
 
       if (e.key === 'Escape') {
         if (!lightboxModalEl.hidden) { closeLightbox(); return; }
+        var fsViewer = document.querySelector('.doc-viewer.is-fullscreen');
+        if (fsViewer) {
+          fsViewer.classList.remove('is-fullscreen');
+          var fsBtn = document.getElementById('toggleViewerFullscreen');
+          if (fsBtn) fsBtn.textContent = '全屏';
+          document.body.style.overflow = '';
+          return;
+        }
         if (state.cmdOpen) { closeSearchModal(); return; }
       }
 
