@@ -74,6 +74,7 @@
 
 | 日期 | 标题 | 类型 | 一句话摘要 | 来源 |
 |---|---|---|---|---|
+| 2026-12-01 | [微信本地资料库](./开发与运维/2026-12-01_微信本地资料库.md) | 网址 | 把微信本地库解密成可查询 vault 的 agent skill：双平台全量采集与增量刷新，支持会话/搜索/统计/导出/朋友圈，默认隐藏身份字段 | [原链接](https://github.com/mcncarl/yichen-skills/tree/main/yichen-wechat-local-vault) |
 | 2026-12-01 | [Java还是TS](./开发与运维/2026-12-01_Java还是TS.md) | 文字 | 反驳「Java 落伍」的一刀切：JDK 17 后 Java Native 与 Go 差距已小，而 JS/TS 生态的供应链风险在生产的代价更高 | — |
 | 2026-11-27 | [省钱兄开源项目](./开发与运维/2026-11-27_省钱兄开源项目.md) | 网址 | 西安省钱兄科技的开源项目目录：外卖、拓客、商城、企微 SCRM、运维面板与 UniApp 模板，主打可二开交付 | [原链接](https://opensource.xiansqx.cn) |
 | 2026-11-25 | [Firecrawl](./开发与运维/2026-11-25_Firecrawl.md) | 网址 | agent 的知识基础设施：同一套代码可本机单文件跑、可自托管全套、可用云端 550+ 数据源 | [原链接](https://github.com/firecrawl/firecrawl) |
