@@ -79,6 +79,7 @@
 
 | 日期 | 标题 | 类型 | 一句话摘要 | 来源 |
 |---|---|---|---|---|
+| 2026-12-07 | [WebRTC泄露修复](./开发与运维/2026-12-07_WebRTC泄露修复.md) | 网址 | Clash Verge Rev 的 WebRTC 泄露修复手册：系统代理只管 TCP，需开虚拟网卡模式让 UDP 也进代理，并禁止用禁用 WebRTC 的方式假修好 | [原链接](https://github.com/nevertoday/xiaoxiaodong-vps/blob/main/docs/Clash-Verge-WebRTC%E6%B3%84%E9%9C%B2%E4%BF%AE%E5%A4%8D%E6%89%8B%E5%86%8C.md) |
 | 2026-12-01 | [微信本地资料库](./开发与运维/2026-12-01_微信本地资料库.md) | 网址 | 把微信本地库解密成可查询 vault 的 agent skill：双平台全量采集与增量刷新，支持会话/搜索/统计/导出/朋友圈，默认隐藏身份字段 | [原链接](https://github.com/mcncarl/yichen-skills/tree/main/yichen-wechat-local-vault) |
 | 2026-12-01 | [Java还是TS](./开发与运维/2026-12-01_Java还是TS.md) | 文字 | 反驳「Java 落伍」的一刀切：JDK 17 后 Java Native 与 Go 差距已小，而 JS/TS 生态的供应链风险在生产的代价更高 | — |
 | 2026-11-27 | [省钱兄开源项目](./开发与运维/2026-11-27_省钱兄开源项目.md) | 网址 | 西安省钱兄科技的开源项目目录：外卖、拓客、商城、企微 SCRM、运维面板与 UniApp 模板，主打可二开交付 | [原链接](https://opensource.xiansqx.cn) |
