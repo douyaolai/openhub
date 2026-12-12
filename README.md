@@ -6,6 +6,7 @@
 
 | 日期 | 标题 | 类型 | 一句话摘要 | 来源 |
 |---|---|---|---|---|
+| 2026-12-12 | [小米Miloco](./AI与技术/2026-12-12_小米Miloco.md) | 网址 | 小米开源的全屋智能 AI：米家摄像头做全模态感知、MiMo 做大脑、作为 OpenClaw 插件调度设备 | [原链接](https://github.com/XiaoMi/xiaomi-miloco) |
 | 2026-12-12 | [MiGPT小爱音箱](./AI与技术/2026-12-12_MiGPT小爱音箱.md) | 网址 | 把小爱音箱与米家设备接上 ChatGPT/豆包，带角色扮演、长短时记忆与自定义 TTS——项目已停止维护 | [原链接](https://github.com/idootop/mi-gpt) |
 | 2026-12-12 | [登录验证与申诉](./AI与技术/2026-12-12_登录验证与申诉.md) | 文字 | 账号被跳二次短信验证的处置：静置半个月不登录，首次接码要选能重复收码的号码，因申诉后第二次验证强制要同一个号 | — |
 | 2026-12-10 | [Codex委派skill方案](./AI与技术/2026-12-10_Codex委派skill方案.md) | 文字 | 让 Antigravity 只出方案、Codex 负责执行的两种做法：自建异步 codex cli skill，或用现成 codex-delegate 并在 GEMINI.md 里约定自动委派 | — |
