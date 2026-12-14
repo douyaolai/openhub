@@ -43,6 +43,7 @@
 
 | 日期 | 标题 | 类型 | 一句话摘要 | 来源 |
 |---|---|---|---|---|
+| 2026-12-14 | [DeepTutor中文说明](./AI教育/2026-12-14_DeepTutor中文说明.md) | 网址 | DeepTutor 中文 README：智能体原生学习工作区，六项核心功能涵盖多学习模式、版本化知识库、可审计记忆与技能生态 | [原链接](https://github.com/HKUDS/DeepTutor/blob/main/assets/README/README_CN.md) |
 | 2026-12-14 | [词光WordAtlas](./AI教育/2026-12-14_词光WordAtlas.md) | 网址 | 一词一画的雅思背词应用：7298 词条配 7298 幅插画与 22905 段录音，FSRS 间隔复习，代码 MIT 内容 CC BY 4.0 | [原链接](https://github.com/designfuchen/word-atlas) |
 | 2026-12-14 | [活页课本Livebook](./AI教育/2026-12-14_活页课本Livebook.md) | 网址 | 为人教版 33 册中小学教材做 240 张可交互活页：物理/化学/数学/地理/英语，每张对照课本与学科共识并经 agent 审核 | [原链接](https://github.com/derekfuture/livebook) |
 | 2026-12-05 | [宫殿与直升机](./AI教育/2026-12-05_宫殿与直升机.md) | 文字 | 用宫殿导游与直升机空降比喻传统教育与 AI 教育：先用 AI 看全景定方向，再用传统路径徒步精修关键节点 | — |
