@@ -6,6 +6,7 @@
 
 | 日期 | 标题 | 类型 | 一句话摘要 | 来源 |
 |---|---|---|---|---|
+| 2026-12-14 | [CodexBridge插件](./AI与技术/2026-12-14_CodexBridge插件.md) | 网址 | 把 Antigravity 接到本机官方 Codex CLI 的 MCP 插件：Antigravity 拆任务验收、Codex 实现修复，支持长任务委派与自动返工 | [原链接](https://github.com/wwwwwhj/antigravity-codex-brige) |
 | 2026-12-13 | [CCDeskTunnel](./AI与技术/2026-12-13_CCDeskTunnel.md) | 网址 | 把 Claude Code 集中跑在自己服务器、各台电脑主动连出当执行端：代码留本地，会话/记忆/账号集中并跨端共用 | [原链接](https://github.com/sun168567/cc-desk-tunnel) |
 | 2026-12-12 | [小米Miloco](./AI与技术/2026-12-12_小米Miloco.md) | 网址 | 小米开源的全屋智能 AI：米家摄像头做全模态感知、MiMo 做大脑、作为 OpenClaw 插件调度设备 | [原链接](https://github.com/XiaoMi/xiaomi-miloco) |
 | 2026-12-12 | [MiGPT小爱音箱](./AI与技术/2026-12-12_MiGPT小爱音箱.md) | 网址 | 把小爱音箱与米家设备接上 ChatGPT/豆包，带角色扮演、长短时记忆与自定义 TTS——项目已停止维护 | [原链接](https://github.com/idootop/mi-gpt) |
