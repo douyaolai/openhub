@@ -96,6 +96,7 @@
 
 | 日期 | 标题 | 类型 | 一句话摘要 | 来源 |
 |---|---|---|---|---|
+| 2026-12-14 | [TailRemote远程桌面](./开发与运维/2026-12-14_TailRemote远程桌面.md) | 网址 | 0.5MB 原生远程桌面宿主端：装 macOS/Windows/Omarchy，任意浏览器经 Tailscale 或局域网 P2P WebRTC 直连，最高 120fps 硬件 HEVC | [原链接](https://github.com/LewisOrton/tailremote/blob/main/docs/i18n/README.zh-CN.md) |
 | 2026-12-14 | [CF国家IP筛选](./开发与运维/2026-12-14_CF国家IP筛选.md) | 网址 | Cloudflare 项目：筛选指定国家/地区的 IP，声明公益禁止商用并建议绑自定义域；README 极简，无安装说明 | [原链接](https://github.com/alienwaregf/Cloudflare-Country-Specific-IP-Filter) |
 | 2026-12-14 | [acme.sh中文说明](./开发与运维/2026-12-14_acme.sh中文说明.md) | 网址 | acme.sh 官方 wiki 中文页：一条命令安装、HTTP/DNS 签发免费证书、装证书与 reloadcmd 续期，含排错与 Docker 代理示例 | [原链接](https://github.com/acmesh-official/acme.sh/wiki/%E8%AF%B4%E6%98%8E) |
 | 2026-12-07 | [WebRTC泄露修复](./开发与运维/2026-12-07_WebRTC泄露修复.md) | 网址 | Clash Verge Rev 的 WebRTC 泄露修复手册：系统代理只管 TCP，需开虚拟网卡模式让 UDP 也进代理，并禁止用禁用 WebRTC 的方式假修好 | [原链接](https://github.com/nevertoday/xiaoxiaodong-vps/blob/main/docs/Clash-Verge-WebRTC%E6%B3%84%E9%9C%B2%E4%BF%AE%E5%A4%8D%E6%89%8B%E5%86%8C.md) |
