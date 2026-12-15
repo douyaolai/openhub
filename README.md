@@ -120,6 +120,7 @@
 
 | 日期 | 标题 | 类型 | 一句话摘要 | 来源 |
 |---|---|---|---|---|
+| 2026-12-15 | [TV指标给GPT后读盘](./Web3与金融/2026-12-15_TV指标给GPT后读盘.md) | 网址 | TradingView 指标每根 K 线收盘打包 JSON 推给 GPT 读盘，返回带入场止损目标的信号；只出数据和判断，不下单 | [原链接](https://github.com/Allencake/tradingview-indicator-for-GPT-6.3-ASTRA) |
 | 2026-12-07 | [ChatGPT礼品卡](./Web3与金融/2026-12-07_ChatGPT礼品卡.md) | 文字 | PockytShop 上架 ChatGPT 礼品卡：支付宝搜「PockytShop」（搜不到改地区旧金山），进去找 ChatGPT 礼品卡购买 | — |
 | 2026-12-06 | [美区礼品卡购买流程](./Web3与金融/2026-12-06_美区礼品卡购买流程.md) | 文字 | 招行万事达卡绑 Apple Pay，在 iOS 上买美区 Apple Gift Card 的实操步骤：email 发送、Apple Pay 结账、地址改美区免税州 | — |
 | 2026-12-05 | [招行534卡避坑](./Web3与金融/2026-12-05_招行534卡避坑.md) | 文字 | 招行 534 万事达借记卡办卡绑卡四条提醒：认准卡面、先开跨境无卡支付、套 Apple/Google Pay 再订、账单地址选美日英免税州 | — |
