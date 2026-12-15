@@ -18,9 +18,12 @@
     file: { label: '文档附件', short: '文档', icon: 'file' }
   };
 
-  var PDFJS_CDN = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js';
-  var PDFJS_WORKER_CDN = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
+  var PDFJS_LOCAL_SCRIPT = './vendor/pdfjs/pdf.min.js';
+  var PDFJS_LOCAL_WORKER = './vendor/pdfjs/pdf.worker.min.js';
+  var PDFJS_LOCAL_CMAPS = './vendor/pdfjs/cmaps/';
+  var PDFJS_LOCAL_FONTS = './vendor/pdfjs/standard_fonts/';
   var pdfjsLoadPromise = null;
+  var activePdfCleanup = null;
 
   var state = {
     data: null,
@@ -102,6 +105,8 @@
       var ext = (post.docExt || '').toLowerCase();
       if (ext === 'pdf') return { text: 'PDF', cls: 'is-pdf', icon: 'file' };
       if (ext === 'docx' || ext === 'doc') return { text: 'DOCX', cls: 'is-docx', icon: 'file' };
+      if (ext === 'md' || ext === 'markdown') return { text: 'MD', cls: 'is-md', icon: 'file' };
+      if (ext === 'txt') return { text: 'TXT', cls: 'is-txt', icon: 'file' };
       if (ext) return { text: ext.toUpperCase(), cls: '', icon: 'file' };
       return { text: '文档', cls: '', icon: 'file' };
     }
@@ -868,75 +873,294 @@
   }
 
   /* ========================================================================
-     Lazy PDF.js Renderer (Mobile / Compat Mode)
+     Same-Origin Self-Hosted PDF.js Interactive Reader
      ======================================================================== */
+  function cleanupPdfViewer() {
+    if (typeof activePdfCleanup === 'function') {
+      try { activePdfCleanup(); } catch (e) {}
+      activePdfCleanup = null;
+    }
+  }
+
   function loadPdfJs() {
     if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
     if (pdfjsLoadPromise) return pdfjsLoadPromise;
     pdfjsLoadPromise = new Promise(function (resolve, reject) {
       var script = document.createElement('script');
-      script.src = PDFJS_CDN;
+      script.src = PDFJS_LOCAL_SCRIPT;
       script.async = true;
       script.onload = function () {
         if (window.pdfjsLib) {
-          window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER_CDN;
+          window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_LOCAL_WORKER;
           resolve(window.pdfjsLib);
         } else {
-          reject(new Error('PDF.js failed to initialize'));
+          pdfjsLoadPromise = null;
+          reject(new Error('同源 PDF.js 初始化失败'));
         }
       };
       script.onerror = function () {
         pdfjsLoadPromise = null;
-        reject(new Error('无法加载 PDF.js 组件（请检查网络或使用原生预览/下载）'));
+        reject(new Error('未找到内置 PDF.js 资源（本地预览请先运行含 pdfjs 的构建，或切换到原生模式）'));
       };
       document.head.appendChild(script);
     });
     return pdfjsLoadPromise;
   }
 
-  function renderPdfWithCanvas(container, pdfUrl) {
+  function mountPdfJsViewer(container, pdfUrl) {
+    cleanupPdfViewer();
+
+    var destroyed = false;
+    var pdfDoc = null;
+    var zoom = 1.0;
+    var currentPage = 1;
+    var totalPages = 0;
+    var renderVersion = 0;
+    var pageEntries = [];
+    var lazyObserver = null;
+    var activeObserver = null;
+
     container.innerHTML =
-      '<div class="pdfjs-container"><div class="pdfjs-status">正在加载兼容模式 PDF 渲染器...</div></div>';
-    var inner = container.querySelector('.pdfjs-container');
+      '<div class="pdfjs-shell">' +
+        '<div class="pdfjs-controls" id="pdfjsControls" hidden>' +
+          '<div class="pdfjs-ctrl-group">' +
+            '<button type="button" class="pdfjs-ctrl-btn" id="pdfPrevBtn" title="上一页">‹ 上一页</button>' +
+            '<span class="pdfjs-page-indicator" id="pdfPageIndicator">1 / 1</span>' +
+            '<button type="button" class="pdfjs-ctrl-btn" id="pdfNextBtn" title="下一页">下一页 ›</button>' +
+          '</div>' +
+          '<div class="pdfjs-ctrl-group">' +
+            '<button type="button" class="pdfjs-ctrl-btn" id="pdfZoomOutBtn" title="缩小">−</button>' +
+            '<button type="button" class="pdfjs-ctrl-btn pdfjs-zoom-indicator" id="pdfZoomResetBtn" title="重置为适应宽度">100%</button>' +
+            '<button type="button" class="pdfjs-ctrl-btn" id="pdfZoomInBtn" title="放大">+</button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="pdfjs-container" id="pdfjsScrollHost">' +
+          '<div class="pdfjs-status" id="pdfjsStatus">' +
+            '<div id="pdfjsStatusText">正在加载 PDF 引擎与文档...</div>' +
+            '<div class="pdfjs-progress-wrap"><div class="pdfjs-progress-bar" id="pdfjsProgressBar"></div></div>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+
+    var controlsEl = container.querySelector('#pdfjsControls');
+    var scrollHost = container.querySelector('#pdfjsScrollHost');
+    var statusText = container.querySelector('#pdfjsStatusText');
+    var progressBar = container.querySelector('#pdfjsProgressBar');
+    var prevBtn = container.querySelector('#pdfPrevBtn');
+    var nextBtn = container.querySelector('#pdfNextBtn');
+    var pageIndicator = container.querySelector('#pdfPageIndicator');
+    var zoomOutBtn = container.querySelector('#pdfZoomOutBtn');
+    var zoomResetBtn = container.querySelector('#pdfZoomResetBtn');
+    var zoomInBtn = container.querySelector('#pdfZoomInBtn');
+
+    activePdfCleanup = function () {
+      destroyed = true;
+      renderVersion++;
+      if (lazyObserver) lazyObserver.disconnect();
+      if (activeObserver) activeObserver.disconnect();
+      if (pdfDoc && typeof pdfDoc.destroy === 'function') {
+        try { pdfDoc.destroy(); } catch (e) {}
+      }
+    };
+
+    function updateNavUi() {
+      pageIndicator.textContent = '第 ' + currentPage + ' / ' + totalPages + ' 页';
+      prevBtn.disabled = currentPage <= 1;
+      nextBtn.disabled = currentPage >= totalPages;
+      zoomResetBtn.textContent = Math.round(zoom * 100) + '%';
+      zoomOutBtn.disabled = zoom <= 0.6;
+      zoomInBtn.disabled = zoom >= 2.2;
+    }
+
+    function computeTargetWidth() {
+      var hostW = (scrollHost.clientWidth || 840) - 36;
+      var baseW = Math.min(Math.max(hostW, 280), 860);
+      return Math.round(baseW * zoom);
+    }
+
+    function renderSinglePage(entry, version) {
+      if (destroyed || !pdfDoc || entry.rendering || entry.renderedVersion === version) return;
+      entry.rendering = true;
+
+      pdfDoc.getPage(entry.num).then(function (page) {
+        if (destroyed || version !== renderVersion) {
+          entry.rendering = false;
+          return;
+        }
+        var baseVp = page.getViewport({ scale: 1 });
+        var targetCssWidth = computeTargetWidth();
+        var cssScale = targetCssWidth / baseVp.width;
+        var dpr = Math.min(window.devicePixelRatio || 1.5, 2.25);
+        var renderVp = page.getViewport({ scale: cssScale * dpr });
+
+        var canvas = document.createElement('canvas');
+        canvas.width = Math.floor(renderVp.width);
+        canvas.height = Math.floor(renderVp.height);
+        canvas.style.width = targetCssWidth + 'px';
+        canvas.style.height = Math.round(baseVp.height * cssScale) + 'px';
+
+        entry.wrap.style.width = targetCssWidth + 'px';
+        var ctx = canvas.getContext('2d', { alpha: false });
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        return page.render({ canvasContext: ctx, viewport: renderVp }).promise.then(function () {
+          if (destroyed || version !== renderVersion) return;
+          entry.host.innerHTML = '';
+          entry.host.style.minHeight = '0';
+          entry.host.appendChild(canvas);
+          entry.renderedVersion = version;
+          entry.rendering = false;
+        });
+      }).catch(function () {
+        entry.rendering = false;
+      });
+    }
+
+    function buildPagesSkeleton(firstAspectRatio) {
+      scrollHost.innerHTML = '';
+      pageEntries = [];
+      var targetW = computeTargetWidth();
+      var estH = Math.round(targetW * firstAspectRatio);
+
+      for (var p = 1; p <= totalPages; p++) {
+        var wrap = document.createElement('div');
+        wrap.className = 'pdfjs-page-wrap';
+        wrap.style.width = targetW + 'px';
+        wrap.setAttribute('data-pdf-page', String(p));
+
+        var host = document.createElement('div');
+        host.className = 'pdfjs-page-canvas-host';
+        host.style.minHeight = estH + 'px';
+        host.innerHTML = '<span class="pdfjs-page-placeholder">正在渲染第 ' + p + ' 页...</span>';
+
+        var footer = document.createElement('div');
+        footer.className = 'pdfjs-page-num';
+        footer.textContent = '第 ' + p + ' / ' + totalPages + ' 页';
+
+        wrap.appendChild(host);
+        wrap.appendChild(footer);
+        scrollHost.appendChild(wrap);
+
+        pageEntries.push({
+          num: p,
+          wrap: wrap,
+          host: host,
+          rendering: false,
+          renderedVersion: -1
+        });
+      }
+
+      if ('IntersectionObserver' in window) {
+        lazyObserver = new IntersectionObserver(function (entries) {
+          entries.forEach(function (ev) {
+            if (ev.isIntersecting) {
+              var num = Number(ev.target.getAttribute('data-pdf-page'));
+              var item = pageEntries[num - 1];
+              if (item) renderSinglePage(item, renderVersion);
+            }
+          });
+        }, { root: scrollHost, rootMargin: '500px 0px' });
+
+        activeObserver = new IntersectionObserver(function (entries) {
+          var best = null;
+          entries.forEach(function (ev) {
+            if (ev.isIntersecting && (!best || ev.intersectionRatio > best.intersectionRatio)) {
+              best = ev;
+            }
+          });
+          if (best) {
+            currentPage = Number(best.target.getAttribute('data-pdf-page')) || currentPage;
+            updateNavUi();
+          }
+        }, { root: scrollHost, threshold: [0.25, 0.5, 0.75] });
+
+        pageEntries.forEach(function (item) {
+          lazyObserver.observe(item.wrap);
+          activeObserver.observe(item.wrap);
+        });
+      }
+
+      // Immediately render first 2 pages for instant first paint
+      if (pageEntries[0]) renderSinglePage(pageEntries[0], renderVersion);
+      if (pageEntries[1]) renderSinglePage(pageEntries[1], renderVersion);
+    }
+
+    function applyZoom(newZoom) {
+      zoom = Math.min(2.2, Math.max(0.6, Math.round(newZoom * 100) / 100));
+      renderVersion++;
+      updateNavUi();
+      var targetW = computeTargetWidth();
+      pageEntries.forEach(function (item) {
+        item.wrap.style.width = targetW + 'px';
+        item.renderedVersion = -1;
+        item.rendering = false;
+      });
+      // Re-render current page and neighbors immediately
+      var start = Math.max(0, currentPage - 2);
+      var end = Math.min(pageEntries.length - 1, currentPage + 1);
+      for (var i = start; i <= end; i++) {
+        renderSinglePage(pageEntries[i], renderVersion);
+      }
+    }
+
+    function scrollToPage(num) {
+      var clamped = Math.min(totalPages, Math.max(1, num));
+      var entry = pageEntries[clamped - 1];
+      if (!entry) return;
+      currentPage = clamped;
+      updateNavUi();
+      entry.wrap.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      renderSinglePage(entry, renderVersion);
+    }
+
+    prevBtn.addEventListener('click', function () { scrollToPage(currentPage - 1); });
+    nextBtn.addEventListener('click', function () { scrollToPage(currentPage + 1); });
+    zoomOutBtn.addEventListener('click', function () { applyZoom(zoom - 0.2); });
+    zoomInBtn.addEventListener('click', function () { applyZoom(zoom + 0.2); });
+    zoomResetBtn.addEventListener('click', function () { applyZoom(1.0); });
 
     loadPdfJs()
       .then(function (pdfjsLib) {
-        return pdfjsLib.getDocument(pdfUrl).promise;
+        if (destroyed) return;
+        var loadingTask = pdfjsLib.getDocument({
+          url: pdfUrl,
+          cMapUrl: PDFJS_LOCAL_CMAPS,
+          cMapPacked: true,
+          standardFontDataUrl: PDFJS_LOCAL_FONTS
+        });
+        loadingTask.onProgress = function (prog) {
+          if (destroyed || !progressBar) return;
+          if (prog && prog.total > 0) {
+            var pct = Math.min(100, Math.round((prog.loaded / prog.total) * 100));
+            progressBar.style.width = pct + '%';
+            if (statusText) statusText.textContent = '正在下载 PDF 文档... ' + pct + '%';
+          }
+        };
+        return loadingTask.promise;
       })
       .then(function (pdf) {
-        inner.innerHTML = '';
-        var total = pdf.numPages;
-        var scale = Math.min(window.devicePixelRatio || 1.5, 2) * 1.25;
-
-        function renderPage(num) {
-          if (num > total) return;
-          pdf.getPage(num).then(function (page) {
-            var viewport = page.getViewport({ scale: scale });
-            var wrap = document.createElement('div');
-            wrap.className = 'pdfjs-page-wrap';
-            var canvas = document.createElement('canvas');
-            canvas.width = viewport.width;
-            canvas.height = viewport.height;
-            var footer = document.createElement('div');
-            footer.className = 'pdfjs-page-num';
-            footer.textContent = '第 ' + num + ' / ' + total + ' 页';
-            wrap.appendChild(canvas);
-            wrap.appendChild(footer);
-            inner.appendChild(wrap);
-
-            var ctx = canvas.getContext('2d');
-            page.render({ canvasContext: ctx, viewport: viewport }).promise.then(function () {
-              renderPage(num + 1);
-            });
-          });
-        }
-        renderPage(1);
+        if (destroyed || !pdf) return;
+        pdfDoc = pdf;
+        totalPages = pdf.numPages;
+        currentPage = 1;
+        return pdf.getPage(1).then(function (firstPage) {
+          var vp = firstPage.getViewport({ scale: 1 });
+          var ratio = vp.width > 0 ? (vp.height / vp.width) : 1.414;
+          controlsEl.hidden = false;
+          updateNavUi();
+          buildPagesSkeleton(ratio);
+        });
       })
       .catch(function (err) {
-        inner.innerHTML =
+        if (destroyed) return;
+        scrollHost.innerHTML =
           '<div class="pdfjs-status">' +
-            '<p>' + esc(err.message) + '</p>' +
-            '<a class="btn-primary" href="' + esc(pdfUrl) + '" target="_blank" rel="noopener noreferrer">新标签直接打开 PDF ↗</a>' +
+            '<p>' + esc(err && err.message ? err.message : 'PDF 加载失败') + '</p>' +
+            '<div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center">' +
+              '<a class="btn-primary" href="' + esc(pdfUrl) + '" target="_blank" rel="noopener noreferrer">新标签打开 PDF ↗</a>' +
+              '<a class="btn-secondary" href="' + esc(pdfUrl) + '" download>下载原件</a>' +
+            '</div>' +
           '</div>';
       });
   }
@@ -1059,34 +1283,45 @@
       return mediaHtml + extraNotes;
     }
 
-    // 3. File Online Document Viewer (PDF & Word .docx)
+    // 3. File Online Document Viewer (PDF / Word .docx / Markdown .md / Text .txt)
     if (post.subtype === 'file' && post.docUrl) {
       var ext = (post.docExt || '').toLowerCase();
       var extUpper = ext ? ext.toUpperCase() : 'FILE';
-      var extCls = ext === 'pdf' ? 'is-pdf' : (ext === 'docx' || ext === 'doc' ? 'is-docx' : '');
+      var extCls = ext === 'pdf'
+        ? 'is-pdf'
+        : (ext === 'docx' || ext === 'doc'
+          ? 'is-docx'
+          : (ext === 'md' || ext === 'markdown' ? 'is-md' : (ext === 'txt' ? 'is-txt' : '')));
       var metaParts = [post.docSize, post.docMeta].filter(Boolean).join(' · ');
 
       var modeSwitchHtml = '';
+      var extraToolsHtml = '';
       var bodyHtml = '';
+      var usePdfjsDefault = !!(state.data && state.data.site && state.data.site.hasPdfjs);
 
       if (ext === 'pdf') {
-        var preferCompat = isMobileBrowser();
         modeSwitchHtml =
           '<div class="segmented" role="group" aria-label="PDF 预览模式">' +
-            '<button type="button" class="seg-btn' + (!preferCompat ? ' active' : '') + '" data-pdf-mode="native">原生预览</button>' +
-            '<button type="button" class="seg-btn' + (preferCompat ? ' active' : '') + '" data-pdf-mode="compat">兼容模式</button>' +
+            '<button type="button" class="seg-btn' + (usePdfjsDefault ? ' active' : '') + '" data-pdf-mode="pdfjs">PDF.js 视图</button>' +
+            '<button type="button" class="seg-btn' + (!usePdfjsDefault ? ' active' : '') + '" data-pdf-mode="native">原生模式</button>' +
           '</div>';
-        bodyHtml = !preferCompat
-          ? '<iframe class="pdf-embed-frame" src="' + esc(post.docUrl) + '#view=FitH&toolbar=1" title="' + esc(post.title) + '"></iframe>'
-          : '<div class="pdfjs-container"><div class="pdfjs-status">正在初始化兼容模式阅读器...</div></div>';
-      } else if (ext === 'docx' && post.docxHtml) {
+        bodyHtml = usePdfjsDefault
+          ? '<div class="pdfjs-container"><div class="pdfjs-status">正在初始化同源 PDF.js 阅读器...</div></div>'
+          : '<iframe class="pdf-embed-frame" src="' + esc(post.docUrl) + '#view=FitH&toolbar=1" title="' + esc(post.title) + '"></iframe>';
+      } else if (ext === 'docx' && (post.docPreviewHtml || post.docxHtml)) {
         modeSwitchHtml =
           '<div class="segmented" role="group" aria-label="Word 预览模式">' +
             '<button type="button" class="seg-btn active" data-docx-mode="web">高清网页版</button>' +
             '<button type="button" class="seg-btn" data-docx-mode="office">Office 原版</button>' +
           '</div>';
         bodyHtml =
-          '<div class="docx-paper-wrap"><div class="docx-paper">' + post.docxHtml + '</div></div>';
+          '<div class="docx-paper-wrap"><div class="docx-paper">' + (post.docPreviewHtml || post.docxHtml) + '</div></div>';
+      } else if ((ext === 'md' || ext === 'markdown' || ext === 'txt') && post.docPreviewHtml) {
+        if (post.docRawText) {
+          extraToolsHtml = '<button type="button" class="stage-btn" id="copyDocRawBtn">复制全文</button>';
+        }
+        bodyHtml =
+          '<div class="docx-paper-wrap"><div class="docx-paper prose">' + post.docPreviewHtml + '</div></div>';
       } else {
         bodyHtml =
           '<div class="office-notice">' +
@@ -1105,6 +1340,7 @@
             '</div>' +
             '<div class="stage-toolbar-right">' +
               modeSwitchHtml +
+              extraToolsHtml +
               '<button type="button" class="stage-btn" id="toggleViewerFullscreen">全屏</button>' +
               (ext === 'pdf'
                 ? '<a class="stage-btn" href="' + esc(post.docUrl) + '" target="_blank" rel="noopener noreferrer">新标签 ↗</a>'
@@ -1275,11 +1511,23 @@
       });
     }
 
-    // PDF mode toggle (Native iframe vs PDF.js compat canvas)
+    // Copy attachment raw text (.md / .txt)
+    var copyDocBtn = document.getElementById('copyDocRawBtn');
+    if (copyDocBtn) {
+      copyDocBtn.addEventListener('click', function () {
+        navigator.clipboard.writeText(post.docRawText || '').then(function () {
+          copyDocBtn.textContent = '已复制 ✓';
+          setTimeout(function () { copyDocBtn.textContent = '复制全文'; }, 1600);
+        });
+      });
+    }
+
+    // PDF mode toggle (Same-Origin PDF.js default vs Native iframe)
     var viewerBody = document.getElementById('docViewerBody');
     if (post.subtype === 'file' && post.docExt === 'pdf' && viewerBody) {
-      if (isMobileBrowser()) {
-        renderPdfWithCanvas(viewerBody, post.docUrl);
+      var usePdfjsDefault = !!(state.data && state.data.site && state.data.site.hasPdfjs);
+      if (usePdfjsDefault) {
+        mountPdfJsViewer(viewerBody, post.docUrl);
       }
       appEl.querySelectorAll('[data-pdf-mode]').forEach(function (btn) {
         btn.addEventListener('click', function () {
@@ -1287,9 +1535,10 @@
           appEl.querySelectorAll('[data-pdf-mode]').forEach(function (b) {
             b.classList.toggle('active', b === btn);
           });
-          if (mode === 'compat') {
-            renderPdfWithCanvas(viewerBody, post.docUrl);
+          if (mode === 'pdfjs') {
+            mountPdfJsViewer(viewerBody, post.docUrl);
           } else {
+            cleanupPdfViewer();
             viewerBody.innerHTML =
               '<iframe class="pdf-embed-frame" src="' + esc(post.docUrl) + '#view=FitH&toolbar=1" title="' + esc(post.title) + '"></iframe>';
           }
@@ -1526,6 +1775,7 @@
      ======================================================================== */
   function renderRoute() {
     if (!state.data) return;
+    cleanupPdfViewer();
     document.body.style.overflow = '';
     var route = parseRoute();
     if (route.path === '/' || route.path === '') {

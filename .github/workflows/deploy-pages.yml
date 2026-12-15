@@ -26,8 +26,13 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Fetch same-origin PDF.js (with CJK cmaps)
+        run: |
+          mkdir -p /tmp/pdfjs-pkg
+          npm install --prefix /tmp/pdfjs-pkg --no-save --no-audit --no-fund pdfjs-dist@3.11.174
+
       - name: Build static knowledge base
-        run: python3 .github/pages/build.py --out _site
+        run: python3 .github/pages/build.py --out _site --pdfjs-dir /tmp/pdfjs-pkg/node_modules/pdfjs-dist
 
       - name: Upload GitHub Pages artifact
         uses: actions/upload-pages-artifact@v3

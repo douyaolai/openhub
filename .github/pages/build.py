@@ -946,7 +946,39 @@ def make_slug(category: str, filename: str) -> str:
     return f"{date_part}-{short_hash}"
 
 
-def build_site(repo_root: Path, out_dir: Path, template_dir: Path):
+def bundle_pdfjs(pdfjs_dir: Path, out_dir: Path) -> bool:
+    """
+    Copy same-origin PDF.js assets (pdf.min.js, pdf.worker.min.js, cmaps/, standard_fonts/)
+    from an unpacked pdfjs-dist directory into _site/vendor/pdfjs/.
+    """
+    if not pdfjs_dir or not pdfjs_dir.is_dir():
+        return False
+
+    # Accept either the pdfjs-dist root or a dir containing build/pdf.min.js or pdf.min.js directly
+    pdf_js = pdfjs_dir / "build" / "pdf.min.js"
+    worker_js = pdfjs_dir / "build" / "pdf.worker.min.js"
+    if not pdf_js.is_file():
+        pdf_js = pdfjs_dir / "pdf.min.js"
+        worker_js = pdfjs_dir / "pdf.worker.min.js"
+
+    if not (pdf_js.is_file() and worker_js.is_file()):
+        return False
+
+    dest = out_dir / "vendor" / "pdfjs"
+    dest.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(pdf_js, dest / "pdf.min.js")
+    shutil.copy2(worker_js, dest / "pdf.worker.min.js")
+
+    for sub in ("cmaps", "standard_fonts"):
+        src_sub = pdfjs_dir / sub
+        if src_sub.is_dir():
+            shutil.copytree(src_sub, dest / sub, dirs_exist_ok=True)
+
+    print(f"[OpenHub Pages] Bundled same-origin PDF.js -> {dest}")
+    return True
+
+
+def build_site(repo_root: Path, out_dir: Path, template_dir: Path, pdfjs_dir: Path = None):
     if out_dir.exists():
         shutil.rmtree(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -958,6 +990,17 @@ def build_site(repo_root: Path, out_dir: Path, template_dir: Path):
             shutil.copy2(item, out_dir / item.name)
 
     (out_dir / ".nojekyll").write_text("", encoding="utf-8")
+
+    # Auto-detect cached pdfjs-dist if --pdfjs-dir wasn't passed explicitly
+    if pdfjs_dir is None:
+        for cand in (
+            repo_root / ".cache" / "pdfjs" / "node_modules" / "pdfjs-dist",
+            repo_root / ".cache" / "pdfjs",
+        ):
+            if cand.is_dir():
+                pdfjs_dir = cand
+                break
+    has_pdfjs = bundle_pdfjs(pdfjs_dir, out_dir)
 
     discovered_cats = []
     for entry in sorted(repo_root.iterdir()):
@@ -1026,14 +1069,16 @@ def build_site(repo_root: Path, out_dir: Path, template_dir: Path):
                 elif hero_images:
                     thumbnail = hero_images[0]["src"]
 
-            # Document attachment handling (.pdf, .docx, etc.)
+            # Document attachment handling (.pdf, .docx, .md, .txt, etc.)
             doc_url = ""
             doc_ext = ""
             doc_name = ""
             doc_size = ""
             doc_meta = ""
             docx_html = ""
-            docx_plain = ""
+            doc_preview_html = ""
+            doc_raw_text = ""
+            doc_plain = ""
             doc_public_url = ""
 
             if subtype == "file":
@@ -1058,7 +1103,20 @@ def build_site(repo_root: Path, out_dir: Path, template_dir: Path):
                     if m_meta:
                         doc_meta = m_meta.group(1).strip()
                     if doc_ext == "docx" and disk_file.is_file():
-                        docx_html, docx_plain = convert_docx_to_html(disk_file, category, slug, out_dir)
+                        docx_html, doc_plain = convert_docx_to_html(disk_file, category, slug, out_dir)
+                        doc_preview_html = docx_html
+                    elif doc_ext in ("md", "markdown") and disk_file.is_file():
+                        att_raw = disk_file.read_text(encoding="utf-8", errors="replace")
+                        _, att_body = parse_frontmatter(att_raw)
+                        doc_raw_text = att_raw.strip()
+                        att_renderer = MarkdownRenderer(category)
+                        doc_preview_html = att_renderer.render(att_body, collect_toc=False)
+                        doc_plain = strip_markdown_plain(att_body)
+                    elif doc_ext == "txt" and disk_file.is_file():
+                        att_raw = disk_file.read_text(encoding="utf-8", errors="replace")
+                        doc_raw_text = att_raw.strip()
+                        doc_preview_html = f'<pre class="txt-preview-pre">{html.escape(doc_raw_text)}</pre>'
+                        doc_plain = re.sub(r"\s+", " ", doc_raw_text).strip()
 
             # Text handling: strip boilerplate preamble & keep raw copyable text
             raw_text = ""
@@ -1073,10 +1131,10 @@ def build_site(repo_root: Path, out_dir: Path, template_dir: Path):
             analysis_renderer = MarkdownRenderer(category)
             analysis_html = analysis_renderer.render(analysis_md, collect_toc=False) if analysis_md else ""
 
-            # Search plain text covers original content + docx content + legacy analysis
+            # Search plain text covers original content + attachment content + legacy analysis
             plain_parts = [
                 strip_markdown_plain(original_md),
-                docx_plain,
+                doc_plain,
                 strip_markdown_plain(analysis_md),
             ]
             plain_text = " ".join(p for p in plain_parts if p).strip()
@@ -1123,6 +1181,8 @@ def build_site(repo_root: Path, out_dir: Path, template_dir: Path):
                 "rawText": raw_text,
                 "images": hero_images,
                 "docxHtml": docx_html,
+                "docPreviewHtml": doc_preview_html,
+                "docRawText": doc_raw_text,
                 "originalHtml": original_html,
                 "analysisHtml": analysis_html,
                 "toc": orig_renderer.toc,
@@ -1150,6 +1210,7 @@ def build_site(repo_root: Path, out_dir: Path, template_dir: Path):
             "totalTags": len(tag_counter),
             "latestDate": latest_date,
             "earliestDate": earliest_date,
+            "hasPdfjs": has_pdfjs,
         },
         "categories": [
             {"name": c, "count": cat_counts.get(c, 0)} for c in categories
@@ -1185,6 +1246,11 @@ def main():
         default="_site",
         help="Output directory for generated static site",
     )
+    parser.add_argument(
+        "--pdfjs-dir",
+        default="",
+        help="Optional path to unpacked pdfjs-dist package to bundle same-origin PDF.js",
+    )
     args = parser.parse_args()
 
     repo_root = Path(args.root).resolve()
@@ -1192,8 +1258,9 @@ def main():
     if not out_dir.is_absolute():
         out_dir = repo_root / out_dir
     template_dir = Path(__file__).resolve().parent / "template"
+    pdfjs_dir = Path(args.pdfjs_dir).resolve() if args.pdfjs_dir else None
 
-    build_site(repo_root, out_dir, template_dir)
+    build_site(repo_root, out_dir, template_dir, pdfjs_dir=pdfjs_dir)
 
 
 if __name__ == "__main__":
