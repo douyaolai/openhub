@@ -6,6 +6,7 @@
 
 | 日期 | 标题 | 类型 | 一句话摘要 | 来源 |
 |---|---|---|---|---|
+| 2026-12-18 | [everyoneCoding](./AI与技术/2026-12-18_everyoneCoding.md) | 网址 | 基于 Pi 的桌面编程工作台：RPC 接官方 CLI，点选前端元素或后端源码节点让 Pi 只改选中部分，含三维度权限控制 | [原链接](https://github.com/2595001965/everyoneCoding) |
 | 2026-12-16 | [Pi智能体中文文档](./AI与技术/2026-12-16_Pi智能体中文文档.md) | 网址 | Pi 编码智能体的社区中文文档与实战指南：安装使用、Skills、Extensions、Packages、RPC 集成与源码导读 | [原链接](https://github.com/WebJeffery/pi-agent-docs) |
 | 2026-12-14 | [寓言讲概念的提示词](./AI与技术/2026-12-14_寓言讲概念的提示词.md) | 文字 | 让 AI 把研究生级概念写成寓言的提示词：故事压到晚段才揭示，结尾再解释概念与隐喻的一一对应 | — |
 | 2026-12-14 | [CodexBridge插件](./AI与技术/2026-12-14_CodexBridge插件.md) | 网址 | 把 Antigravity 接到本机官方 Codex CLI 的 MCP 插件：Antigravity 拆任务验收、Codex 实现修复，支持长任务委派与自动返工 | [原链接](https://github.com/wwwwwhj/antigravity-codex-brige) |
