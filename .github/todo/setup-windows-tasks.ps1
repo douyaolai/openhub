@@ -13,6 +13,18 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+# Use pythonw.exe (GUI subsystem, no console window) for scheduled task actions
+# so the every-minute reminder check does not flash a console window.
+$RunExe = $PythonExe
+$ResolvedPython = $null
+$cmdInfo = Get-Command $PythonExe -ErrorAction SilentlyContinue
+if ($cmdInfo) { $ResolvedPython = $cmdInfo.Source }
+elseif (Test-Path $PythonExe) { $ResolvedPython = (Resolve-Path $PythonExe).Path }
+if ($ResolvedPython -and $ResolvedPython -match 'python\.exe$') {
+    $Candidate = Join-Path (Split-Path $ResolvedPython -Parent) "pythonw.exe"
+    if (Test-Path $Candidate) { $RunExe = $Candidate }
+}
+
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $RemindScript = Join-Path $RepoRoot ".github\todo\remind.py"
 $ToolsDir = Join-Path $RepoRoot "tools"
@@ -62,7 +74,7 @@ $Settings = New-ScheduledTaskSettingsSet `
 
 # Task 1: Every 1 minute check for due reminders
 $CheckAction = New-ScheduledTaskAction `
-    -Execute $PythonExe `
+    -Execute $RunExe `
     -Argument "`"$RemindScript`" --check" `
     -WorkingDirectory $RepoRoot
 
@@ -86,7 +98,7 @@ Write-Host "[已注册] 计划任务 OpenHub-Todo-Remind（每 1 分钟巡检一
 
 # Task 2: Daily morning digest
 $DigestAction = New-ScheduledTaskAction `
-    -Execute $PythonExe `
+    -Execute $RunExe `
     -Argument "`"$RemindScript`" --digest" `
     -WorkingDirectory $RepoRoot
 

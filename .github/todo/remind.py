@@ -11,6 +11,7 @@ Private files (stay inside gitignored `tools/`):
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import urllib.error
@@ -43,6 +44,8 @@ if hasattr(sys.stdout, "reconfigure"):
 
 DEFAULT_CONFIG_PATH = REPO_ROOT / "tools" / "todo_notify.json"
 DEFAULT_LOG_PATH = REPO_ROOT / "tools" / "todo_remind.log"
+# Windows: prevent console windows when a scheduled task (pythonw.exe) spawns a helper process
+CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
 
 
 def log_line(log_path: Path, message: str):
@@ -88,6 +91,7 @@ def dispatch_message(cfg: dict, text: str, dry_run: bool = False) -> None:
                 errors="replace",
                 timeout=timeout_s,
                 cwd=cwd,
+                creationflags=CREATE_NO_WINDOW,
             )
         else:
             cmd = [str(part).replace("{message}", text) for part in cmd_tpl]
@@ -101,6 +105,7 @@ def dispatch_message(cfg: dict, text: str, dry_run: bool = False) -> None:
                 errors="replace",
                 timeout=timeout_s,
                 cwd=cwd,
+                creationflags=CREATE_NO_WINDOW,
             )
 
         if res.returncode != 0:

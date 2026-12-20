@@ -25,6 +25,8 @@ powershell -ExecutionPolicy Bypass -File .github\todo\setup-windows-tasks.ps1
 
 > 如需指定 Python 路径或修改早报时间：
 > `powershell -ExecutionPolicy Bypass -File .github\todo\setup-windows-tasks.ps1 -PythonExe "C:\Python312\python.exe" -DigestTime "08:30"`
+>
+> 注册脚本会自动改用同目录的 `pythonw.exe`（无控制台窗口），每分钟巡检不会闪出黑窗。
 
 ### 第 2 步：在 `tools/todo_notify.json` 填入 `send_wechat` 调用方式
 
