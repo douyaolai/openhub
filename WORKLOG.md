@@ -11,11 +11,11 @@
 
 ## 当前跨端交接 & 进行中
 
-- [ ] **[待 Windows 2022 虚拟机端完成]** 启用私人待办定时提醒：
-  1. 仓库根目录执行 `git pull` 拉取 `.github/todo/` 与最新 `AGENTS.md`；
-  2. 管理员 PowerShell 运行 `powershell -ExecutionPolicy Bypass -File .github\todo\setup-windows-tasks.ps1` 注册计划任务（每分钟巡检 + 每天 09:00 早报）；
-  3. 编辑本地 `tools/todo_notify.json`（受 `.gitignore` 忽略），填入虚拟机上 `send_wechat` 的命令或 HTTP Webhook；
-  4. 执行 `python .github\todo\remind.py --test` 验证微信收到测试消息；完成后将本条勾选并补充一条交接记录。
+- [x] **[Windows 2022 虚拟机端 · 2026-12-20 已完成]** 启用私人待办定时提醒：
+  1. ✅ 已拉取 `.github/todo/` 与最新 `AGENTS.md`；
+  2. ✅ 已注册 Windows 计划任务 `OpenHub-Todo-Remind`（每 1 分钟巡检）与 `OpenHub-Todo-Digest`（每天 09:00 早报），首轮运行 `LastResult=0`；
+  3. ✅ 本地 `tools/send_wechat.py`（gitignored）复用本机 `dsh-wechat` 插件登录态直连 iLink，`tools/todo_notify.json` 已配置为 `command` + `stdin`；
+  4. ✅ `python .github\todo\remind.py --test` 已通过并送达微信测试消息。
 
 ---
 
@@ -31,6 +31,12 @@
 ---
 
 ## 决策与进度流水（按日期倒序）
+
+### 2026-12-20 · [Windows / DSH] 完成私人待办定时提醒本机部署
+- **进度**：Windows Server 2022 本机注册 `OpenHub-Todo-Remind`（每 1 分钟）与 `OpenHub-Todo-Digest`（每日 09:00）计划任务，首轮巡检 `LastResult=0`；`remind.py --test` 已送达微信。
+- **修复**：`setup-windows-tasks.ps1` 的每分钟重复触发器原用 `[TimeSpan]::MaxValue`，Windows Server 2022 报任务 XML 时长超界；改为省略 `RepetitionDuration`（永久重复）。
+- **对接**：本地新增（gitignored）`tools/send_wechat.py`，复用本机 `dsh-wechat` 登录态直连 iLink `sendmessage`；`tools/todo_notify.json` 配置为 `command` + `stdin`，无需外部 Webhook。
+- **注意**：该主动推送通道仍受 iLink 限制——24 小时互动窗口、同一窗口最多连发 10 条；依赖 DSH 微信插件保持已登录。
 
 ### 2026-12-20 · [Mac / Antigravity] 建立跨端协作日志规范（WORKLOG.md）
 - **决策**：在根目录新增 `WORKLOG.md` 作为双端多 AI 共享记忆，顶部维护「当前跨端交接」，下方倒序记录系统决策与进度；同步在 `AGENTS.md` 新增第九章约定。

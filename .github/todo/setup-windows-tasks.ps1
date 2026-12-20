@@ -66,11 +66,13 @@ $CheckAction = New-ScheduledTaskAction `
     -Argument "`"$RemindScript`" --check" `
     -WorkingDirectory $RepoRoot
 
+# Windows Server 2022 rejects RepetitionDuration=TimeSpan.MaxValue
+# (XML duration P99999999DT23H59M59S out of range). Omitting
+# RepetitionDuration makes the repetition run indefinitely.
 $CheckTrigger = New-ScheduledTaskTrigger `
     -Once `
     -At (Get-Date).AddMinutes(1) `
-    -RepetitionInterval (New-TimeSpan -Minutes 1) `
-    -RepetitionDuration ([TimeSpan]::MaxValue)
+    -RepetitionInterval (New-TimeSpan -Minutes 1)
 
 Register-ScheduledTask `
     -TaskName "OpenHub-Todo-Remind" `
