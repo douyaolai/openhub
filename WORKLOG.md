@@ -36,6 +36,7 @@
 ### 2026-12-20 · [Windows / DSH] 待办计划任务改为静默运行
 - **问题**：`OpenHub-Todo-Remind` 每分钟用 `python.exe` 启动，会闪出控制台窗口。
 - **修复**：`setup-windows-tasks.ps1` 注册任务时自动改用同目录 `pythonw.exe`（无控制台）；`remind.py` 派发推送子进程时加 `CREATE_NO_WINDOW`，避免发消息时再闪窗。
+- **验证**：重注册后两个任务动作均为 `pythonw.exe`，22:16 巡检 `LastResult=0`；`remind.py --test` 通过。改动提交 `a5d0005` 并推送。
 
 ### 2026-12-20 · [Windows / DSH] 完成私人待办定时提醒本机部署（回溯记录）
 - **部署结果**：Windows Server 2022 本机注册两个计划任务，运行账户 `Administrator`（交互式登录），Python 使用绝对路径：
