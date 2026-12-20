@@ -133,3 +133,38 @@ tags: [标签1, 标签2, 标签3]
 3. 同样只读仓库：不写文件、不改 `README.md`、不执行 git 操作。
 
 「周报」后面带附加要求（如「周报 只要本周」「周报 短一点」）同样触发，并遵从附加要求；其它含「周报」字样但明显在聊别的事的消息不触发，按普通对话处理。
+若本地存在 `tools/todos.json`，生成周报时可顺带执行 `python .github/todo/todo.py weekly --days 7`，在文末附一段简短的「本周待办复盘」。
+
+---
+
+## 八、触发词与模块：待办事项（私人本地，不公开）
+
+用户在微信（或本工作区会话）中管理个人待办与提醒时，**不按知识归档流程处理**，而是走私人待办模块：
+
+### 1. 隐私与防误归档红线（最高优先级）
+- **严禁公开**：私人待办数据只允许通过 `.github/todo/todo.py` 写入本地 `tools/todos.json`（已被 `.gitignore` 忽略）。
+- **绝不创建行业 `.md`、绝不修改 `README.md`、绝不执行任何 `git add / commit / push`**。
+- **回复渠道**：微信入站消息处理完待办后**直接在本轮回复结果**，不要手动调用 `send_wechat`（定时到点提醒与早报由系统计划任务运行 `.github/todo/remind.py` 自动推送）。
+
+### 2. 路由触发规则（区分「待办」与「知识归档」）
+满足以下任一条件即进入待办模块：
+- **显式前缀**：以 `待办`、`todo`、`TODO`、`待定`、`提醒我`、`查待办`、`待办列表`、`今日待办`、`待定列表`、`已完成待办`、`完成 <编号/关键词>`、`取消 <编号>`、`删待办`、`推迟 <编号>`、`改提醒`、`改待定` 等开头。
+- **自然语言日程**：明显属于个人要做的事且带有具体时间/提醒意图（如“明天上午10点记得交电费”“每月1号提醒我检查美国卡余额”）。
+- **模糊兜底**：若一条极短文字既像待办又像随手灵感且未带触发词或时间，**先简短确认一句**（「这条要记为待办还是归档进知识库？」），切勿擅自写入公开仓库。
+
+### 3. 统一通过 CLI 操作（禁止直接手改 JSON）
+所有增删改查一律调用 `.github/todo/todo.py`（Windows 用 `python`，macOS/Linux 用 `python3`），并把自然语言时间先换算为本地时间（`Asia/Shanghai`，格式 `YYYY-MM-DD HH:MM`）：
+
+- **新建待办 / 周期提醒 / 待定**：
+  - `python .github/todo/todo.py add "<事项标题>" [--status todo|pending] [--remind "YYYY-MM-DD HH:MM"] [--repeat daily|weekdays|weekly|monthly] [--priority high|normal|low] [--note "<备注>"] [--ref "<关联知识库路径或Pages链接>"]`
+  - 若用户刚归档完一篇文章并顺口记待办，自动把对应归档路径或 GitHub Pages 链接填入 `--ref`。
+- **查看清单**：
+  - `python .github/todo/todo.py list`（默认显示全部 `待办 + 待定`）
+  - `python .github/todo/todo.py list --today`（仅看今日到期及超期）
+  - `python .github/todo/todo.py list --status pending|done|dropped|all`
+- **完成 / 改状态 / 推迟 / 修改**：
+  - `python .github/todo/todo.py done <编号>`（周期任务会自动记录本次完成并顺延下一次提醒；若用户明确要终止周期则加 `--stop`）
+  - `python .github/todo/todo.py status <编号> <todo|pending|done|dropped>`
+  - `python .github/todo/todo.py snooze <编号> <+30m|+2h|+1d|YYYY-MM-DD HH:MM>`
+  - `python .github/todo/todo.py update <编号> [--title ...] [--remind ...] [--clear-remind] [--repeat ...] [--note ...]`
+- 若用户用关键词而非编号操作（如「完成 续费Claude」），先执行 `list --json` 定位唯一编号再操作；命中多条时列出编号请用户确认。
