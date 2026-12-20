@@ -27,16 +27,23 @@
 | 内容归档模板 | 极简原则：仅保留「一句话摘要 + 原文/原始资料」，**取消「核心分析与要点」** | AI 长篇扩写喧宾夺主；网页端自动将历史文章的旧分析折叠到底部 |
 | PDF / Word / MD 预览 | PDF 用**同源内置自托管 PDF.js**（Actions 打包 `pdfjs-dist` + 中文 `cmaps/`）；`.docx`/`.md`/`.txt` 构建期转高保真 HTML | 脱离外网 CDN 与浏览器原生 `<iframe>` 限制，消除跨域 Worker 报错与移动端白屏 |
 | 私人待办与提醒 | 通用脚本放 `.github/todo/` 随 Git 同步；数据/配置/日志严格留本地 `tools/`（`.gitignore` 忽略） | 本仓库与 Pages 公开，私人待办绝不入 Git；由 24 小时在线的 Windows 2022 ESXi 虚拟机定时任务主动推微信 |
+| 定时推送分工 | 每周简报走 DSH 内置计划任务（每周一 09:00）；待办提醒走 Windows 计划任务调用 `.github/todo/remind.py` + 本地通道脚本 | 周报由 DSH 调度生成；待办提醒不依赖 DSH 会话常驻，由系统级任务每分钟巡检并直推微信 |
 
 ---
 
 ## 决策与进度流水（按日期倒序）
 
-### 2026-12-20 · [Windows / DSH] 完成私人待办定时提醒本机部署
-- **进度**：Windows Server 2022 本机注册 `OpenHub-Todo-Remind`（每 1 分钟）与 `OpenHub-Todo-Digest`（每日 09:00）计划任务，首轮巡检 `LastResult=0`；`remind.py --test` 已送达微信。
-- **修复**：`setup-windows-tasks.ps1` 的每分钟重复触发器原用 `[TimeSpan]::MaxValue`，Windows Server 2022 报任务 XML 时长超界；改为省略 `RepetitionDuration`（永久重复）。
-- **对接**：本地新增（gitignored）`tools/send_wechat.py`，复用本机 `dsh-wechat` 登录态直连 iLink `sendmessage`；`tools/todo_notify.json` 配置为 `command` + `stdin`，无需外部 Webhook。
-- **注意**：该主动推送通道仍受 iLink 限制——24 小时互动窗口、同一窗口最多连发 10 条；依赖 DSH 微信插件保持已登录。
+### 2026-12-20 · [Windows / DSH] 完成私人待办定时提醒本机部署（回溯记录）
+- **部署结果**：Windows Server 2022 本机注册两个计划任务，运行账户 `Administrator`（交互式登录），Python 使用绝对路径：
+  - `OpenHub-Todo-Remind`：每 1 分钟执行 `remind.py --check`，从注册后 1 分钟开始、无结束时间（XML 中 `Interval=PT1M`、无 `Duration`）；22:06 实测 `LastResult=0`，`NextRun` 正常滚动。
+  - `OpenHub-Todo-Digest`：每天 09:00 执行 `remind.py --digest`，`NextRun=2026-12-21 09:00`；无超期且无今日到期时静默。
+- **微信推送通道**：本地新增（gitignored）`tools/send_wechat.py`（纯标准库 urllib），读取 `~/.dsh-wechat/auth/token.json` 与 `state.json`，复用本机 `dsh-wechat` 插件登录态直连 iLink `sendmessage`；`tools/todo_notify.json` 配置为 `command` + `stdin`，日志写 `tools/todo_remind.log`。私人数据/配置/登录态全部留在本地，不入 Git。
+- **验证**：`python tools/send_wechat.py --test`、`python .github\todo\remind.py --test` 均 exit 0；日志有 `SENT test notification`；计划任务首轮巡检 `LastResult=0`。
+- **踩坑修复**：
+  - `setup-windows-tasks.ps1` 原用 `-RepetitionDuration ([TimeSpan]::MaxValue)`，Windows Server 2022 报 `The task XML contains a value which is incorrectly formatted or out of range`（`Duration:P99999999DT23H59M59S`）；改为省略 `RepetitionDuration` 实现永久重复。
+  - 该 `.ps1` 含中文，必须保持 UTF-8 BOM；无 BOM 会被 Windows PowerShell 5.1 按 ANSI 解析而报语法错误，编辑后需恢复 BOM。
+  - Python 运行会在 `.github/todo/` 生成 `__pycache__/`，已在 `.gitignore` 增加 `__pycache__/`、`*.pyc`。
+- **限制与交接**：主动推送仍受 iLink 限制（24 小时互动窗口、同一窗口最多连发 10 条）；依赖 DSH 微信插件保持已登录，登录态失效需重新扫码。以上改动以 `5a1c71f` 提交并推送 `origin/main`。
 
 ### 2026-12-20 · [Mac / Antigravity] 建立跨端协作日志规范（WORKLOG.md）
 - **决策**：在根目录新增 `WORKLOG.md` 作为双端多 AI 共享记忆，顶部维护「当前跨端交接」，下方倒序记录系统决策与进度；同步在 `AGENTS.md` 新增第九章约定。
@@ -60,3 +67,8 @@
 - **决策**：采用方案 A（现代极简 Notion/Linear 双色风格）+ 零框架依赖 Python 构建脚本（存放于 `.github/pages/` 保持根目录整洁），每次 `push` 到 `main` 由 `.github/workflows/deploy-pages.yml` 自动发布至 `https://douyaolai.github.io/openhub/`。
 - **功能**：`⌘K` 全局全文检索、行业/类型/标签多维筛选、卡片与紧凑列表双视图、52 周活动热力图与时间线、标签专题页、详情 TOC 与相关归档推荐。
 - **进度**：✅ 已上线并推送 `d6c6e4d`。
+
+### 2026-11-24 · [Windows / DSH] 新增每周知识库简报定时任务（回溯补记）
+- **进度**：在 DSH 计划任务中创建「生成知识库每周简报并推送到微信」，每周一 09:00（Asia/Shanghai），首次 2026-11-30；简报内容为近 7 天新增归档（按行业分组摘要）+ 本周值得看 + 全库盘点，全文 1500 字以内纯文本。
+- **投递**：任务在会话中调用 `send_wechat` 推送到绑定微信；只读仓库，不写文件、不改 `README.md`、不执行 git 操作。
+- **后续**：2026-12-14 该任务提示词已更新为读取 `tools/weekly-report.md`，按其中「定时任务」档生成并推送。
