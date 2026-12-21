@@ -798,7 +798,9 @@ class MarkdownRenderer:
         m_first = re.match(r"^(\s*)([-*+]|\d+\.)\s+(.*)$", lines[start_idx])
         base_indent = len(m_first.group(1))
         is_ordered = bool(re.match(r"^\d+\.$", m_first.group(2)))
+        start_num = int(m_first.group(2).rstrip(".")) if is_ordered else 1
         tag = "ol" if is_ordered else "ul"
+        start_attr = f' start="{start_num}"' if (is_ordered and start_num != 1) else ""
         items_html = []
         i = start_idx
 
@@ -858,7 +860,7 @@ class MarkdownRenderer:
                     item_parts.append(sub_html)
             items_html.append(f"<li>{''.join(item_parts)}</li>")
 
-        return f'<{tag} class="md-list md-{tag}">{"".join(items_html)}</{tag}>', i
+        return f'<{tag}{start_attr} class="md-list md-{tag}">{"".join(items_html)}</{tag}>', i
 
     def _render_inline(self, text: str) -> str:
         tokens = []
