@@ -30,14 +30,24 @@
     postCache: {},
     category: 'all',
     subtype: 'all',
+    range: 'all', // 'all' | '7d' | '30d'
+    onlyFavs: false,
     tag: '',
-    query: '',
     sort: 'latest',
     view: loadStorage('openhub-view', 'grid'),
+    mobileFiltersOpen: false,
+    favs: loadFavSet(),
+    currentListIds: [],
+    lastRandomId: '',
+    homeScrollY: 0,
     timelineDate: '',
     tagHubQuery: '',
+    tagHubMode: 'agg', // 'agg' (>=2 keywords) | 'all' (all raw tags)
     tagHubSort: 'count',
     tagHubSelected: '',
+    drawerOpen: false,
+    drawerPostId: '',
+    drawerHistory: [], // [{ id, title }]
     cmdOpen: false,
     cmdSelectedIdx: 0,
     cmdItems: [],
@@ -46,6 +56,11 @@
 
   var appEl = document.getElementById('app');
   var footerMetaEl = document.getElementById('footerMeta');
+  var detailDrawerEl = document.getElementById('detailDrawer');
+  var drawerTopbarEl = document.getElementById('drawerTopbar');
+  var drawerBodyEl = document.getElementById('drawerBody');
+  var fabTopBtn = document.getElementById('fabTopBtn');
+  var fabSearchBtn = document.getElementById('fabSearchBtn');
   var searchModalEl = document.getElementById('searchModal');
   var cmdInputEl = document.getElementById('cmdInput');
   var cmdClearBtn = document.getElementById('cmdClearBtn');
@@ -62,20 +77,59 @@
   var tocObserver = null;
 
   /* ========================================================================
-     Utilities
+     Storage & Utilities
      ======================================================================== */
   function loadStorage(key, fallback) {
-    try {
-      return localStorage.getItem(key) || fallback;
-    } catch (e) {
-      return fallback;
-    }
+    try { return localStorage.getItem(key) || fallback; } catch (e) { return fallback; }
   }
 
   function saveStorage(key, value) {
+    try { localStorage.setItem(key, value); } catch (e) {}
+  }
+
+  function loadFavSet() {
     try {
-      localStorage.setItem(key, value);
+      var raw = localStorage.getItem('openhub-favs');
+      var arr = raw ? JSON.parse(raw) : [];
+      var set = {};
+      if (Array.isArray(arr)) arr.forEach(function (id) { set[id] = true; });
+      return set;
+    } catch (e) {
+      return {};
+    }
+  }
+
+  function saveFavSet() {
+    try {
+      localStorage.setItem('openhub-favs', JSON.stringify(Object.keys(state.favs)));
     } catch (e) {}
+  }
+
+  function isFav(postId) {
+    return !!state.favs[postId];
+  }
+
+  function favCount() {
+    return Object.keys(state.favs).length;
+  }
+
+  function toggleFav(postId) {
+    if (state.favs[postId]) delete state.favs[postId];
+    else state.favs[postId] = true;
+    saveFavSet();
+    syncFavButtons(postId);
+  }
+
+  function syncFavButtons(postId) {
+    var active = isFav(postId);
+    document.querySelectorAll('[data-toggle-fav="' + postId + '"]').forEach(function (btn) {
+      btn.classList.toggle('is-fav', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      btn.setAttribute('title', active ? '取消收藏' : '加入收藏');
+      btn.innerHTML = starOutlineSvg(active) + (btn.hasAttribute('data-fav-label') ? '<span>' + (active ? '已收藏' : '收藏') + '</span>' : '');
+    });
+    var cntEl = document.getElementById('favCountBadge');
+    if (cntEl) cntEl.textContent = String(favCount());
   }
 
   function esc(str) {
@@ -87,12 +141,16 @@
       .replace(/'/g, '&#39;');
   }
 
-  function catColor(cat) {
-    return CATEGORY_COLORS[cat] || 'var(--cat-other)';
+  function normalizeKw(raw) {
+    var s = String(raw || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    if (s.length > 4 && s.endsWith('s') && !/(ss|us|is|js|ts|os|as|cs)$/.test(s)) {
+      s = s.slice(0, -1);
+    }
+    return s;
   }
 
-  function isMobileBrowser() {
-    return /Android|iPhone|iPad|iPod|MicroMessenger|Mobile/i.test(navigator.userAgent || '');
+  function catColor(cat) {
+    return CATEGORY_COLORS[cat] || 'var(--cat-other)';
   }
 
   function isLocalhost() {
@@ -111,11 +169,7 @@
       return { text: '文档', cls: '', icon: 'file' };
     }
     var m = SUBTYPE_META[post.subtype] || SUBTYPE_META.text;
-    return {
-      text: m.short,
-      cls: post.subtype === 'github' ? 'is-github' : '',
-      icon: m.icon
-    };
+    return { text: m.short, cls: post.subtype === 'github' ? 'is-github' : '', icon: m.icon };
   }
 
   function subtypeIconSvg(kind) {
@@ -142,6 +196,13 @@
     return '<svg viewBox="0 0 16 16" width="11" height="11" fill="currentColor" aria-hidden="true"><path d="M8 1.2l2.1 4.25 4.7.68-3.4 3.31.8 4.68L8 11.9l-4.2 2.22.8-4.68-3.4-3.31 4.7-.68L8 1.2z"/></svg>';
   }
 
+  function starOutlineSvg(filled) {
+    if (filled) {
+      return '<svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M8 1.4l2.05 4.15 4.58.67-3.32 3.23.78 4.56L8 11.86l-4.09 2.15.78-4.56-3.32-3.23 4.58-.67L8 1.4z"/></svg>';
+    }
+    return '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M8 1.8l1.85 3.76 4.15.6-3 2.93.71 4.13L8 11.27l-3.71 1.95.71-4.13-3-2.93 4.15-.6L8 1.8z" stroke-linejoin="round"/></svg>';
+  }
+
   function parseRoute() {
     var hash = window.location.hash || '#/';
     if (!hash.startsWith('#')) hash = '#/';
@@ -160,6 +221,31 @@
     } else {
       window.location.hash = hash;
     }
+  }
+
+  function syncHomeUrl() {
+    var params = new URLSearchParams();
+    if (state.category !== 'all') params.set('cat', state.category);
+    if (state.subtype !== 'all') params.set('type', state.subtype);
+    if (state.range !== 'all') params.set('range', state.range);
+    if (state.onlyFavs) params.set('fav', '1');
+    if (state.tag) params.set('kw', state.tag);
+    if (state.sort !== 'latest') params.set('sort', state.sort);
+    var qs = params.toString();
+    var target = '#/' + (qs ? '?' + qs : '');
+    if (window.location.hash !== target && window.history && window.history.replaceState) {
+      window.history.replaceState(null, '', target);
+    }
+  }
+
+  function applyHomeParams(params) {
+    if (params.has('cat')) state.category = params.get('cat') || 'all';
+    if (params.has('type')) state.subtype = params.get('type') || 'all';
+    if (params.has('range')) state.range = params.get('range') || 'all';
+    if (params.has('fav')) state.onlyFavs = params.get('fav') === '1';
+    if (params.has('kw')) state.tag = params.get('kw') || '';
+    if (params.has('tag')) state.tag = params.get('tag') || '';
+    if (params.has('sort')) state.sort = params.get('sort') || 'latest';
   }
 
   function updateNavHighlight(activeKey) {
@@ -184,24 +270,25 @@
     return (q || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
   }
 
-  function matchPost(post, terms) {
-    if (!terms.length) return true;
-    var haystack = (
-      post.title + ' ' +
-      post.summary + ' ' +
-      post.category + ' ' +
-      post.tags.join(' ') + ' ' +
-      post.repo + ' ' +
-      (post.searchText || '')
-    ).toLowerCase();
-    return terms.every(function (t) { return haystack.indexOf(t) !== -1; });
+  function postMatchesKeyword(post, kw) {
+    if (!kw) return true;
+    var target = normalizeKw(kw);
+    var tags = post.tags || [];
+    for (var i = 0; i < tags.length; i++) {
+      if (normalizeKw(tags[i]) === target) return true;
+    }
+    var kws = post.keywords || [];
+    for (var j = 0; j < kws.length; j++) {
+      if (normalizeKw(kws[j]) === target) return true;
+    }
+    return false;
   }
 
   function scorePost(post, terms) {
     var score = 0;
     var titleL = post.title.toLowerCase();
     var sumL = post.summary.toLowerCase();
-    var tagsL = post.tags.join(' ').toLowerCase();
+    var tagsL = (post.tags.join(' ') + ' ' + (post.keywords || []).join(' ')).toLowerCase();
     var bodyL = (post.searchText || '').toLowerCase();
 
     for (var i = 0; i < terms.length; i++) {
@@ -236,12 +323,25 @@
     return post.summary || '';
   }
 
+  function withinRange(dateStr, range) {
+    if (range === 'all' || !dateStr) return true;
+    var days = range === '7d' ? 7 : (range === '30d' ? 30 : 0);
+    if (!days) return true;
+    var anchorStr = state.data && state.data.site && state.data.site.latestDate ? state.data.site.latestDate : '';
+    var todayMs = Date.now();
+    var anchorMs = anchorStr ? new Date(anchorStr + 'T23:59:59').getTime() : todayMs;
+    var refMs = Math.max(todayMs, anchorMs);
+    var postMs = new Date(dateStr + 'T12:00:00').getTime();
+    return (refMs - postMs) <= days * 86400000;
+  }
+
   /* ========================================================================
      Card & List Row Renderers
      ======================================================================== */
   function renderCardHtml(post) {
     var badge = postBadgeInfo(post);
     var extUrl = post.externalUrl || post.docUrl || '';
+    var favActive = isFav(post.id);
     var thumbHtml = post.thumbnail
       ? '<div class="card-thumb-wrap"><img class="card-thumb" src="' + esc(post.thumbnail) + '" alt="' + esc(post.title) + '" loading="lazy" /></div>'
       : '';
@@ -250,16 +350,22 @@
       ? '<span class="star-chip" title="GitHub Stars">' + starSvg() + esc(post.stars) + '</span>'
       : '';
 
-    var tagsHtml = post.tags.slice(0, 3).map(function (t) {
+    var displayKws = (post.keywords && post.keywords.length ? post.keywords : post.tags).slice(0, 3);
+    var tagsHtml = displayKws.map(function (t) {
       return '<button type="button" class="card-tag" data-filter-tag="' + esc(t) + '">#' + esc(t) + '</button>';
     }).join('');
+
+    var favBtnHtml =
+      '<button type="button" class="fav-btn' + (favActive ? ' is-fav' : '') + '" data-toggle-fav="' + esc(post.id) + '" data-stop-card aria-pressed="' + (favActive ? 'true' : 'false') + '" title="' + (favActive ? '取消收藏' : '加入收藏') + '">' +
+        starOutlineSvg(favActive) +
+      '</button>';
 
     var extHtml = extUrl
       ? '<a class="ext-icon-link" href="' + esc(extUrl) + '" target="_blank" rel="noopener noreferrer" title="直达源链接 / 原件" data-stop-card>' + extLinkSvg() + '</a>'
       : '';
 
     return (
-      '<article class="post-card" data-open-post="' + esc(post.id) + '" tabindex="0" role="link">' +
+      '<article class="post-card" data-open-drawer="' + esc(post.id) + '" tabindex="0" role="button">' +
         '<div class="card-meta-top">' +
           '<span class="card-cat-badge">' +
             '<span class="cat-dot" style="--cat-color:' + catColor(post.category) + '"></span>' +
@@ -278,7 +384,7 @@
         '<p class="card-summary">' + esc(post.summary) + '</p>' +
         '<div class="card-footer">' +
           '<div class="card-tags">' + tagsHtml + '</div>' +
-          extHtml +
+          '<div class="card-footer-actions">' + favBtnHtml + extHtml + '</div>' +
         '</div>' +
       '</article>'
     );
@@ -287,15 +393,20 @@
   function renderListRowHtml(post) {
     var badge = postBadgeInfo(post);
     var extUrl = post.externalUrl || post.docUrl || '';
+    var favActive = isFav(post.id);
     var starHtml = post.stars
       ? '<span class="star-chip">' + starSvg() + esc(post.stars) + '</span>'
       : '';
+    var favBtnHtml =
+      '<button type="button" class="fav-btn' + (favActive ? ' is-fav' : '') + '" data-toggle-fav="' + esc(post.id) + '" data-stop-card aria-pressed="' + (favActive ? 'true' : 'false') + '" title="' + (favActive ? '取消收藏' : '加入收藏') + '">' +
+        starOutlineSvg(favActive) +
+      '</button>';
     var extHtml = extUrl
       ? '<a class="ext-icon-link" href="' + esc(extUrl) + '" target="_blank" rel="noopener noreferrer" title="直达源链接 / 原件" data-stop-card>' + extLinkSvg() + '</a>'
-      : '<span></span>';
+      : '';
 
     return (
-      '<div class="list-row" data-open-post="' + esc(post.id) + '" tabindex="0" role="link">' +
+      '<div class="list-row" data-open-drawer="' + esc(post.id) + '" tabindex="0" role="button">' +
         '<span class="list-date">' + esc(post.date) + '</span>' +
         '<span class="list-cat"><span class="cat-dot" style="--cat-color:' + catColor(post.category) + '"></span>' + esc(post.category) + '</span>' +
         '<div class="list-main">' +
@@ -306,18 +417,23 @@
           starHtml +
           '<span class="type-badge ' + badge.cls + '">' + subtypeIconSvg(badge.icon) + esc(badge.text) + '</span>' +
         '</div>' +
-        extHtml +
+        '<div class="card-footer-actions">' + favBtnHtml + extHtml + '</div>' +
       '</div>'
     );
   }
 
   function renderCollectionHtml(posts, grouped) {
+    state.currentListIds = posts.map(function (p) { return p.id; });
+
     if (!posts.length) {
+      var emptyMsg = state.onlyFavs
+        ? '点击任意卡片右下角的 ☆ 星标，即可把高频回看的内容收进收藏夹。'
+        : '尝试放宽时间范围、行业分类或关键词筛选。';
       return (
         '<div class="empty-state">' +
-          '<h3>没有找到匹配的归档内容</h3>' +
-          '<p>尝试切换行业分类、放宽类型筛选或清除搜索词。</p>' +
-          '<button type="button" class="btn-primary" id="resetFiltersBtn">重置全部筛选</button>' +
+          '<h3>' + (state.onlyFavs ? '收藏夹还是空的' : '没有找到匹配的归档内容') + '</h3>' +
+          '<p>' + emptyMsg + '</p>' +
+          '<button type="button" class="btn-primary" id="resetFiltersBtn">查看全部归档</button>' +
         '</div>'
       );
     }
@@ -329,8 +445,10 @@
         if (!groups[p.category]) groups[p.category] = [];
         groups[p.category].push(p);
       });
-      return order.filter(function (c) { return groups[c] && groups[c].length; }).map(function (c) {
+      var flatOrder = [];
+      var html = order.filter(function (c) { return groups[c] && groups[c].length; }).map(function (c) {
         var list = groups[c];
+        list.forEach(function (p) { flatOrder.push(p.id); });
         var inner = state.view === 'list'
           ? '<div class="posts-list">' + list.map(renderListRowHtml).join('') + '</div>'
           : '<div class="cards-grid">' + list.map(renderCardHtml).join('') + '</div>';
@@ -345,6 +463,8 @@
           '</section>'
         );
       }).join('');
+      state.currentListIds = flatOrder;
+      return html;
     }
 
     if (state.view === 'list') {
@@ -354,25 +474,30 @@
   }
 
   /* ========================================================================
-     Home View (#/)
+     Home View (#/) — Slim Overview + Unified Controls + Mobile First
      ======================================================================== */
   function getFilteredPosts() {
-    var terms = tokenizeQuery(state.query);
     return state.data.posts.filter(function (p) {
+      if (state.onlyFavs && !isFav(p.id)) return false;
       if (state.category !== 'all' && p.category !== state.category) return false;
       if (state.subtype !== 'all' && p.subtype !== state.subtype) return false;
-      if (state.tag && p.tags.indexOf(state.tag) === -1) return false;
-      if (terms.length && !matchPost(p, terms)) return false;
+      if (!withinRange(p.date, state.range)) return false;
+      if (state.tag && !postMatchesKeyword(p, state.tag)) return false;
       return true;
     });
   }
 
-  function renderHome() {
+  function renderHome(restoreScroll) {
     updateNavHighlight('home');
     document.title = 'OpenHub · 个人知识库';
+    syncHomeUrl();
+
     var site = state.data.site;
     var filtered = getFilteredPosts();
-    var githubCount = state.data.subtypes.github || 0;
+    var activeSecondaryCount =
+      (state.subtype !== 'all' ? 1 : 0) +
+      (state.range !== 'all' ? 1 : 0) +
+      (state.tag ? 1 : 0);
 
     var catTabsHtml =
       '<button type="button" class="cat-tab' + (state.category === 'all' ? ' active' : '') + '" data-cat="all">' +
@@ -401,8 +526,17 @@
       );
     }).join('');
 
-    var hotTagsHtml = state.data.tags.slice(0, 12).map(function (t) {
-      var active = state.tag === t.name ? ' active' : '';
+    var rangeChipsHtml = [
+      { key: 'all', label: '全部时间' },
+      { key: '7d', label: '近 7 天' },
+      { key: '30d', label: '近 30 天' }
+    ].map(function (r) {
+      return '<button type="button" class="filter-chip' + (state.range === r.key ? ' active' : '') + '" data-range="' + r.key + '">' + r.label + '</button>';
+    }).join('');
+
+    var kwSource = (state.data.keywords && state.data.keywords.length) ? state.data.keywords : state.data.tags;
+    var hotKwsHtml = kwSource.slice(0, 10).map(function (t) {
+      var active = state.tag && normalizeKw(state.tag) === normalizeKw(t.name) ? ' active' : '';
       return (
         '<button type="button" class="tag-pill' + active + '" data-hot-tag="' + esc(t.name) + '">' +
           '#' + esc(t.name) + '<span class="tag-cnt">' + t.count + '</span>' +
@@ -410,38 +544,59 @@
       );
     }).join('');
 
-    var hasActiveFilters = state.category !== 'all' || state.subtype !== 'all' || !!state.tag || !!state.query.trim();
+    var hasActiveFilters = state.category !== 'all' || state.subtype !== 'all' || state.range !== 'all' || state.onlyFavs || !!state.tag;
+    var favToolsHtml = state.onlyFavs
+      ? '<span class="fav-tools-bar">' +
+          '<button type="button" class="reset-link" id="exportFavsBtn">导出收藏</button>' +
+          '<button type="button" class="reset-link" id="importFavsBtn">导入收藏</button>' +
+          '<span style="color:var(--border-strong)">|</span>' +
+        '</span>'
+      : '';
+
     var activeSummaryHtml = hasActiveFilters
       ? '<div class="active-filters-banner">' +
-          '<span>当前筛选命中 <strong>' + filtered.length + '</strong> / ' + site.totalPosts + ' 篇' +
-            (state.tag ? ' · 标签 <strong>#' + esc(state.tag) + '</strong>' : '') +
-            (state.query.trim() ? ' · 关键词 <strong>「' + esc(state.query.trim()) + '」</strong>' : '') +
+          '<span>' +
+            (state.onlyFavs ? '⭐ 收藏夹 · ' : '') +
+            '命中 <strong>' + filtered.length + '</strong> / ' + site.totalPosts + ' 篇' +
+            (state.range === '7d' ? ' · 近 7 天' : (state.range === '30d' ? ' · 近 30 天' : '')) +
+            (state.tag ? ' · 关键词 <strong>#' + esc(state.tag) + '</strong>' : '') +
           '</span>' +
-          '<button type="button" class="reset-link" id="clearAllFiltersTop">清除全部筛选</button>' +
+          '<div style="display:inline-flex;align-items:center;gap:10px">' +
+            favToolsHtml +
+            '<button type="button" class="reset-link" id="clearAllFiltersTop">重置筛选</button>' +
+          '</div>' +
         '</div>'
       : '';
 
     appEl.innerHTML =
-      '<section class="hero-strip">' +
-        '<div>' +
-          '<h1 class="hero-title">知识库总览</h1>' +
-          '<p class="hero-subtitle">按行业沉淀的开源项目、文章、原稿笔记与 PDF/Word 文档，随 Git Push 自动更新。</p>' +
+      '<section class="compact-overview">' +
+        '<div class="overview-left">' +
+          '<h1 class="overview-title">知识库</h1>' +
+          '<div class="overview-meta">' +
+            '<span><strong>' + site.totalPosts + '</strong> 篇归档</span>' +
+            '<span>·</span>' +
+            '<a href="#/timeline" title="查看归档热力图与时间线">更新 <strong>' + esc(site.latestDate) + '</strong></a>' +
+          '</div>' +
         '</div>' +
-        '<div class="hero-stats">' +
-          '<div class="stat-item"><span class="stat-value">' + site.totalPosts + '</span><span class="stat-label">篇归档</span></div>' +
-          '<span class="stat-divider"></span>' +
-          '<div class="stat-item"><span class="stat-value">' + githubCount + '</span><span class="stat-label">开源项目</span></div>' +
-          '<span class="stat-divider"></span>' +
-          '<div class="stat-item"><span class="stat-value">' + site.totalTags + '</span><span class="stat-label">个标签</span></div>' +
-          '<span class="stat-divider"></span>' +
-          '<a href="#/timeline" class="stat-item" title="查看归档热力图与时间线"><span class="stat-value">' + esc(site.latestDate) + '</span><span class="stat-label">最近更新 →</span></a>' +
+        '<div class="overview-actions">' +
+          '<button type="button" class="pill-action-btn' + (state.onlyFavs ? ' is-active' : '') + '" id="toggleFavFilterBtn">' +
+            starOutlineSvg(state.onlyFavs) +
+            '<span>收藏</span>' +
+            '<span class="tab-count" id="favCountBadge">' + favCount() + '</span>' +
+          '</button>' +
+          '<button type="button" class="pill-action-btn" id="randomRecallBtn" title="从当前列表随机抽一篇回顾">' +
+            '<span>🎲 随机回顾</span>' +
+          '</button>' +
         '</div>' +
       '</section>' +
 
       '<section class="controls-bar">' +
-        '<div class="controls-row">' +
+        '<div class="controls-row is-primary-row">' +
           '<div class="category-tabs">' + catTabsHtml + '</div>' +
-          '<div class="view-controls">' +
+          '<button type="button" class="mobile-filter-toggle' + (activeSecondaryCount > 0 ? ' has-active' : '') + '" id="mobileFilterToggle">' +
+            '<span>筛选' + (activeSecondaryCount > 0 ? ' (' + activeSecondaryCount + ')' : '') + (state.mobileFiltersOpen ? ' ▴' : ' ▾') + '</span>' +
+          '</button>' +
+          '<div class="view-controls view-controls-desktop">' +
             '<div class="segmented" role="group" aria-label="排序方式">' +
               '<button type="button" class="seg-btn' + (state.sort === 'latest' ? ' active' : '') + '" data-sort="latest">最新</button>' +
               '<button type="button" class="seg-btn' + (state.sort === 'grouped' ? ' active' : '') + '" data-sort="grouped">按行业</button>' +
@@ -459,20 +614,21 @@
           '</div>' +
         '</div>' +
 
-        '<div class="controls-row">' +
-          '<div class="subtype-bar">' + subtypeHtml + '</div>' +
-          '<div class="inline-filter-wrap">' +
-            '<svg class="inline-filter-icon" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L13.5 13.5" stroke-linecap="round"/></svg>' +
-            '<input type="text" class="inline-filter-input" id="inlineFilterInput" placeholder="快速过滤当前列表..." value="' + esc(state.query) + '" />' +
-            (state.query ? '<button type="button" class="inline-filter-clear" id="inlineFilterClear" aria-label="清除">✕</button>' : '') +
+        '<div class="secondary-filters' + (state.mobileFiltersOpen ? '' : ' is-mobile-collapsed') + '" id="secondaryFilters">' +
+          '<div class="controls-row">' +
+            '<div class="subtype-bar">' +
+              subtypeHtml +
+              '<span class="filter-divider"></span>' +
+              rangeChipsHtml +
+            '</div>' +
+          '</div>' +
+          '<div class="hot-tags-bar">' +
+            '<span class="hot-tags-label">高频关键词：</span>' +
+            hotKwsHtml +
+            '<a href="#/tags" class="tag-pill" style="color:var(--accent)">全部专题 →</a>' +
           '</div>' +
         '</div>' +
 
-        '<div class="hot-tags-bar">' +
-          '<span class="hot-tags-label">高频标签：</span>' +
-          hotTagsHtml +
-          '<a href="#/tags" class="tag-pill" style="color:var(--accent)">全部 ' + site.totalTags + ' 个 →</a>' +
-        '</div>' +
         activeSummaryHtml +
       '</section>' +
 
@@ -481,27 +637,38 @@
       '</section>';
 
     bindHomeEvents();
+
+    if (restoreScroll && state.homeScrollY > 0) {
+      window.scrollTo({ top: state.homeScrollY, behavior: 'instant' });
+    }
   }
 
   function bindHomeEvents() {
     appEl.querySelectorAll('[data-cat]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         state.category = btn.getAttribute('data-cat');
-        renderHome();
+        renderHome(false);
       });
     });
 
     appEl.querySelectorAll('[data-subtype]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         state.subtype = btn.getAttribute('data-subtype');
-        renderHome();
+        renderHome(false);
+      });
+    });
+
+    appEl.querySelectorAll('[data-range]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        state.range = btn.getAttribute('data-range');
+        renderHome(false);
       });
     });
 
     appEl.querySelectorAll('[data-sort]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         state.sort = btn.getAttribute('data-sort');
-        renderHome();
+        renderHome(false);
       });
     });
 
@@ -509,36 +676,79 @@
       btn.addEventListener('click', function () {
         state.view = btn.getAttribute('data-view');
         saveStorage('openhub-view', state.view);
-        renderHome();
+        renderHome(false);
       });
     });
 
     appEl.querySelectorAll('[data-hot-tag]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         var t = btn.getAttribute('data-hot-tag');
-        state.tag = state.tag === t ? '' : t;
-        renderHome();
+        state.tag = (state.tag && normalizeKw(state.tag) === normalizeKw(t)) ? '' : t;
+        renderHome(false);
       });
     });
 
-    var inlineInput = document.getElementById('inlineFilterInput');
-    if (inlineInput) {
-      inlineInput.addEventListener('input', function () {
-        state.query = inlineInput.value;
-        var filtered = getFilteredPosts();
-        var container = document.getElementById('postsContainer');
-        if (container) {
-          container.innerHTML = renderCollectionHtml(filtered, state.sort === 'grouped' && state.category === 'all');
-          bindCardInteractions(container);
+    var mobToggle = document.getElementById('mobileFilterToggle');
+    if (mobToggle) {
+      mobToggle.addEventListener('click', function () {
+        state.mobileFiltersOpen = !state.mobileFiltersOpen;
+        var panel = document.getElementById('secondaryFilters');
+        if (panel) panel.classList.toggle('is-mobile-collapsed', !state.mobileFiltersOpen);
+        var span = mobToggle.querySelector('span');
+        if (span) {
+          span.textContent = span.textContent.replace(/[▾▴]$/, state.mobileFiltersOpen ? '▴' : '▾');
         }
       });
     }
 
-    var inlineClear = document.getElementById('inlineFilterClear');
-    if (inlineClear) {
-      inlineClear.addEventListener('click', function () {
-        state.query = '';
-        renderHome();
+    var favFilterBtn = document.getElementById('toggleFavFilterBtn');
+    if (favFilterBtn) {
+      favFilterBtn.addEventListener('click', function () {
+        state.onlyFavs = !state.onlyFavs;
+        renderHome(false);
+      });
+    }
+
+    var randBtn = document.getElementById('randomRecallBtn');
+    if (randBtn) {
+      randBtn.addEventListener('click', function () {
+        var pool = state.currentListIds.length ? state.currentListIds : state.data.posts.map(function (p) { return p.id; });
+        if (!pool.length) return;
+        var candidates = pool.length > 1 ? pool.filter(function (id) { return id !== state.lastRandomId; }) : pool;
+        var pick = candidates[Math.floor(Math.random() * candidates.length)];
+        state.lastRandomId = pick;
+        openDrawer(pick, { resetHistory: true });
+      });
+    }
+
+    var exportBtn = document.getElementById('exportFavsBtn');
+    if (exportBtn) {
+      exportBtn.addEventListener('click', function () {
+        var payload = JSON.stringify(Object.keys(state.favs));
+        navigator.clipboard.writeText(payload).then(function () {
+          exportBtn.textContent = '已复制 JSON ✓';
+          setTimeout(function () { exportBtn.textContent = '导出收藏'; }, 1800);
+        }).catch(function () {
+          window.prompt('复制以下收藏 JSON 并在另一台设备导入：', payload);
+        });
+      });
+    }
+
+    var importBtn = document.getElementById('importFavsBtn');
+    if (importBtn) {
+      importBtn.addEventListener('click', function () {
+        var raw = window.prompt('粘贴之前导出的收藏 JSON 数组：');
+        if (!raw) return;
+        try {
+          var arr = JSON.parse(raw);
+          if (Array.isArray(arr)) {
+            arr.forEach(function (id) { if (typeof id === 'string') state.favs[id] = true; });
+            saveFavSet();
+            renderHome(false);
+          }
+        } catch (e) {
+          window.alert('JSON 格式不正确，请确认粘贴完整内容。');
+        }
       });
     }
 
@@ -551,15 +761,25 @@
   function resetAllHomeFilters() {
     state.category = 'all';
     state.subtype = 'all';
+    state.range = 'all';
+    state.onlyFavs = false;
     state.tag = '';
-    state.query = '';
-    renderHome();
+    renderHome(false);
   }
 
   function bindCardInteractions(root) {
     root.querySelectorAll('[data-stop-card]').forEach(function (el) {
-      el.addEventListener('click', function (e) {
+      el.addEventListener('click', function (e) { e.stopPropagation(); });
+    });
+
+    root.querySelectorAll('[data-toggle-fav]').forEach(function (btn) {
+      btn.addEventListener('click', function (e) {
         e.stopPropagation();
+        var id = btn.getAttribute('data-toggle-fav');
+        toggleFav(id);
+        if (state.onlyFavs && !isFav(id) && !state.drawerOpen) {
+          renderHome(false);
+        }
       });
     });
 
@@ -567,19 +787,26 @@
       btn.addEventListener('click', function (e) {
         e.stopPropagation();
         var t = btn.getAttribute('data-filter-tag');
-        state.tag = state.tag === t ? '' : t;
+        closeDrawer();
+        state.category = 'all';
+        state.onlyFavs = false;
+        state.tag = (state.tag && normalizeKw(state.tag) === normalizeKw(t)) ? '' : t;
         navigate('#/');
       });
     });
 
-    root.querySelectorAll('[data-open-post]').forEach(function (el) {
+    root.querySelectorAll('[data-open-drawer]').forEach(function (el) {
       el.addEventListener('click', function () {
-        navigate('#/post/' + el.getAttribute('data-open-post'));
+        var id = el.getAttribute('data-open-drawer');
+        state.homeScrollY = window.scrollY || 0;
+        openDrawer(id, { resetHistory: true });
       });
       el.addEventListener('keydown', function (e) {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
-          navigate('#/post/' + el.getAttribute('data-open-post'));
+          var id = el.getAttribute('data-open-drawer');
+          state.homeScrollY = window.scrollY || 0;
+          openDrawer(id, { resetHistory: true });
         }
       });
     });
@@ -647,8 +874,7 @@
     }
 
     var monthsHtml = monthLabels.map(function (m) {
-      var leftPx = m.week * 15;
-      return '<span class="heatmap-month-label" style="left:' + leftPx + 'px">' + m.label + '</span>';
+      return '<span class="heatmap-month-label" style="left:' + (m.week * 15) + 'px">' + m.label + '</span>';
     }).join('');
 
     var total = state.data.site.totalPosts || 1;
@@ -668,6 +894,7 @@
     }).join('');
 
     var groupedByDate = {};
+    var flatIds = [];
     state.data.posts.forEach(function (p) {
       if (state.timelineDate && p.date !== state.timelineDate) return;
       if (!groupedByDate[p.date]) groupedByDate[p.date] = [];
@@ -677,6 +904,7 @@
 
     var timelineHtml = sortedDates.map(function (dt) {
       var list = groupedByDate[dt];
+      list.forEach(function (p) { flatIds.push(p.id); });
       return (
         '<div class="timeline-day" id="day-' + dt + '">' +
           '<span class="timeline-day-dot"></span>' +
@@ -688,6 +916,7 @@
         '</div>'
       );
     }).join('');
+    state.currentListIds = flatIds;
 
     var dateFilterBanner = state.timelineDate
       ? '<div class="active-filters-banner" style="margin-bottom:20px">' +
@@ -700,7 +929,7 @@
       '<div class="page-head">' +
         '<div>' +
           '<h1 class="page-title">归档时间线</h1>' +
-          '<p class="page-desc">直观追踪知识库的积累节奏；点击热力图中有颜色的日期可筛选当天内容。</p>' +
+          '<p class="page-desc">点击热力图中有颜色的日期可筛选当天内容；点击任意条目在右侧抽屉快速预览。</p>' +
         '</div>' +
       '</div>' +
 
@@ -745,9 +974,7 @@
         positionTooltip(e);
       });
       cell.addEventListener('mousemove', positionTooltip);
-      cell.addEventListener('mouseleave', function () {
-        heatmapTooltipEl.hidden = true;
-      });
+      cell.addEventListener('mouseleave', function () { heatmapTooltipEl.hidden = true; });
       if (cnt > 0) {
         cell.addEventListener('click', function () {
           state.timelineDate = state.timelineDate === dt ? '' : dt;
@@ -778,33 +1005,38 @@
   }
 
   /* ========================================================================
-     Tags Hub View (#/tags)
+     Tags / Keywords Hub View (#/tags) — Defaults to Aggregated (>=2) Topics
      ======================================================================== */
   function renderTagsHub(initialTag) {
     updateNavHighlight('tags');
-    document.title = '标签专题 · OpenHub';
+    document.title = '关键词与标签专题 · OpenHub';
     if (typeof initialTag === 'string' && initialTag) {
       state.tagHubSelected = initialTag;
     }
 
-    var q = state.tagHubQuery.trim().toLowerCase();
-    var allTags = state.data.tags.slice();
+    var aggList = (state.data.keywords && state.data.keywords.length) ? state.data.keywords : state.data.tags.filter(function (t) { return t.count >= 2; });
+    var rawList = state.data.tags;
+    var sourceList = state.tagHubMode === 'agg' ? aggList.slice() : rawList.slice();
+
     if (state.tagHubSort === 'alpha') {
-      allTags.sort(function (a, b) { return a.name.localeCompare(b.name, 'zh-CN'); });
+      sourceList.sort(function (a, b) { return a.name.localeCompare(b.name, 'zh-CN'); });
     }
+
+    var q = state.tagHubQuery.trim().toLowerCase();
     var visibleTags = q
-      ? allTags.filter(function (t) { return t.name.toLowerCase().indexOf(q) !== -1; })
-      : allTags;
+      ? sourceList.filter(function (t) { return t.name.toLowerCase().indexOf(q) !== -1; })
+      : sourceList;
 
     var selectedTag = state.tagHubSelected || (visibleTags[0] ? visibleTags[0].name : '');
     var matchingPosts = selectedTag
-      ? state.data.posts.filter(function (p) { return p.tags.indexOf(selectedTag) !== -1; })
+      ? state.data.posts.filter(function (p) { return postMatchesKeyword(p, selectedTag); })
       : [];
+    state.currentListIds = matchingPosts.map(function (p) { return p.id; });
 
     var cloudHtml = visibleTags.length
       ? visibleTags.map(function (t) {
-          var isHot = t.count >= 3 ? ' is-hot' : '';
-          var active = t.name === selectedTag ? ' active' : '';
+          var isHot = t.count >= 4 ? ' is-hot' : '';
+          var active = selectedTag && normalizeKw(t.name) === normalizeKw(selectedTag) ? ' active' : '';
           return (
             '<button type="button" class="tag-cloud-btn' + isHot + active + '" data-hub-tag="' + esc(t.name) + '">' +
               '<span>#' + esc(t.name) + '</span>' +
@@ -812,16 +1044,20 @@
             '</button>'
           );
         }).join('')
-      : '<span style="color:var(--text-muted);font-size:13px">没有匹配的标签</span>';
+      : '<span style="color:var(--text-muted);font-size:13px">没有匹配的关键词</span>';
 
     appEl.innerHTML =
       '<div class="page-head">' +
         '<div>' +
-          '<h1 class="page-title">标签专题</h1>' +
-          '<p class="page-desc">共聚合 ' + state.data.site.totalTags + ' 个主题标签，跨行业串联关联知识。</p>' +
+          '<h1 class="page-title">关键词专题</h1>' +
+          '<p class="page-desc">默认聚焦跨篇串联的聚合关键词（≥2 篇共 ' + aggList.length + ' 个），可随时切换查看全部 ' + rawList.length + ' 个原始标签。</p>' +
         '</div>' +
         '<div class="tags-toolbar">' +
-          '<input type="text" class="tags-search" id="tagHubSearch" placeholder="筛选标签..." value="' + esc(state.tagHubQuery) + '" />' +
+          '<input type="text" class="tags-search" id="tagHubSearch" placeholder="筛选关键词..." value="' + esc(state.tagHubQuery) + '" />' +
+          '<div class="segmented">' +
+            '<button type="button" class="seg-btn' + (state.tagHubMode === 'agg' ? ' active' : '') + '" data-tag-mode="agg">聚合 (' + aggList.length + ')</button>' +
+            '<button type="button" class="seg-btn' + (state.tagHubMode === 'all' ? ' active' : '') + '" data-tag-mode="all">全部 (' + rawList.length + ')</button>' +
+          '</div>' +
           '<div class="segmented">' +
             '<button type="button" class="seg-btn' + (state.tagHubSort === 'count' ? ' active' : '') + '" data-tag-sort="count">按频次</button>' +
             '<button type="button" class="seg-btn' + (state.tagHubSort === 'alpha' ? ' active' : '') + '" data-tag-sort="alpha">按名称</button>' +
@@ -835,7 +1071,7 @@
         ? '<section>' +
             '<div class="group-header">' +
               '<h2 class="group-title">#' + esc(selectedTag) + '</h2>' +
-              '<span class="group-count">' + matchingPosts.length + ' 篇相关归档</span>' +
+              '<span class="group-count">' + matchingPosts.length + ' 篇串联归档</span>' +
             '</div>' +
             '<div class="cards-grid">' + matchingPosts.map(renderCardHtml).join('') + '</div>' +
           '</section>'
@@ -854,6 +1090,13 @@
         }
       });
     }
+
+    appEl.querySelectorAll('[data-tag-mode]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        state.tagHubMode = btn.getAttribute('data-tag-mode');
+        renderTagsHub();
+      });
+    });
 
     appEl.querySelectorAll('[data-tag-sort]').forEach(function (btn) {
       btn.addEventListener('click', function () {
@@ -900,7 +1143,7 @@
       };
       script.onerror = function () {
         pdfjsLoadPromise = null;
-        reject(new Error('未找到内置 PDF.js 资源（本地预览请先运行含 pdfjs 的构建，或切换到原生模式）'));
+        reject(new Error('未找到内置 PDF.js 资源（请切换到原生模式或下载查看）'));
       };
       document.head.appendChild(script);
     });
@@ -922,36 +1165,36 @@
 
     container.innerHTML =
       '<div class="pdfjs-shell">' +
-        '<div class="pdfjs-controls" id="pdfjsControls" hidden>' +
+        '<div class="pdfjs-controls" data-pdf-controls hidden>' +
           '<div class="pdfjs-ctrl-group">' +
-            '<button type="button" class="pdfjs-ctrl-btn" id="pdfPrevBtn" title="上一页">‹ 上一页</button>' +
-            '<span class="pdfjs-page-indicator" id="pdfPageIndicator">1 / 1</span>' +
-            '<button type="button" class="pdfjs-ctrl-btn" id="pdfNextBtn" title="下一页">下一页 ›</button>' +
+            '<button type="button" class="pdfjs-ctrl-btn" data-pdf-prev title="上一页">‹ 上一页</button>' +
+            '<span class="pdfjs-page-indicator" data-pdf-page-ind>1 / 1</span>' +
+            '<button type="button" class="pdfjs-ctrl-btn" data-pdf-next title="下一页">下一页 ›</button>' +
           '</div>' +
           '<div class="pdfjs-ctrl-group">' +
-            '<button type="button" class="pdfjs-ctrl-btn" id="pdfZoomOutBtn" title="缩小">−</button>' +
-            '<button type="button" class="pdfjs-ctrl-btn pdfjs-zoom-indicator" id="pdfZoomResetBtn" title="重置为适应宽度">100%</button>' +
-            '<button type="button" class="pdfjs-ctrl-btn" id="pdfZoomInBtn" title="放大">+</button>' +
+            '<button type="button" class="pdfjs-ctrl-btn" data-pdf-zoom-out title="缩小">−</button>' +
+            '<button type="button" class="pdfjs-ctrl-btn pdfjs-zoom-indicator" data-pdf-zoom-reset title="重置">100%</button>' +
+            '<button type="button" class="pdfjs-ctrl-btn" data-pdf-zoom-in title="放大">+</button>' +
           '</div>' +
         '</div>' +
-        '<div class="pdfjs-container" id="pdfjsScrollHost">' +
-          '<div class="pdfjs-status" id="pdfjsStatus">' +
-            '<div id="pdfjsStatusText">正在加载 PDF 引擎与文档...</div>' +
-            '<div class="pdfjs-progress-wrap"><div class="pdfjs-progress-bar" id="pdfjsProgressBar"></div></div>' +
+        '<div class="pdfjs-container" data-pdf-scroll>' +
+          '<div class="pdfjs-status">' +
+            '<div data-pdf-status-text>正在加载 PDF 引擎与文档...</div>' +
+            '<div class="pdfjs-progress-wrap"><div class="pdfjs-progress-bar" data-pdf-progress></div></div>' +
           '</div>' +
         '</div>' +
       '</div>';
 
-    var controlsEl = container.querySelector('#pdfjsControls');
-    var scrollHost = container.querySelector('#pdfjsScrollHost');
-    var statusText = container.querySelector('#pdfjsStatusText');
-    var progressBar = container.querySelector('#pdfjsProgressBar');
-    var prevBtn = container.querySelector('#pdfPrevBtn');
-    var nextBtn = container.querySelector('#pdfNextBtn');
-    var pageIndicator = container.querySelector('#pdfPageIndicator');
-    var zoomOutBtn = container.querySelector('#pdfZoomOutBtn');
-    var zoomResetBtn = container.querySelector('#pdfZoomResetBtn');
-    var zoomInBtn = container.querySelector('#pdfZoomInBtn');
+    var controlsEl = container.querySelector('[data-pdf-controls]');
+    var scrollHost = container.querySelector('[data-pdf-scroll]');
+    var statusText = container.querySelector('[data-pdf-status-text]');
+    var progressBar = container.querySelector('[data-pdf-progress]');
+    var prevBtn = container.querySelector('[data-pdf-prev]');
+    var nextBtn = container.querySelector('[data-pdf-next]');
+    var pageIndicator = container.querySelector('[data-pdf-page-ind]');
+    var zoomOutBtn = container.querySelector('[data-pdf-zoom-out]');
+    var zoomResetBtn = container.querySelector('[data-pdf-zoom-reset]');
+    var zoomInBtn = container.querySelector('[data-pdf-zoom-in]');
 
     activePdfCleanup = function () {
       destroyed = true;
@@ -973,8 +1216,8 @@
     }
 
     function computeTargetWidth() {
-      var hostW = (scrollHost.clientWidth || 840) - 36;
-      var baseW = Math.min(Math.max(hostW, 280), 860);
+      var hostW = (scrollHost.clientWidth || 760) - 36;
+      var baseW = Math.min(Math.max(hostW, 260), 820);
       return Math.round(baseW * zoom);
     }
 
@@ -1042,13 +1285,7 @@
         wrap.appendChild(footer);
         scrollHost.appendChild(wrap);
 
-        pageEntries.push({
-          num: p,
-          wrap: wrap,
-          host: host,
-          rendering: false,
-          renderedVersion: -1
-        });
+        pageEntries.push({ num: p, wrap: wrap, host: host, rendering: false, renderedVersion: -1 });
       }
 
       if ('IntersectionObserver' in window) {
@@ -1081,7 +1318,6 @@
         });
       }
 
-      // Immediately render first 2 pages for instant first paint
       if (pageEntries[0]) renderSinglePage(pageEntries[0], renderVersion);
       if (pageEntries[1]) renderSinglePage(pageEntries[1], renderVersion);
     }
@@ -1096,12 +1332,9 @@
         item.renderedVersion = -1;
         item.rendering = false;
       });
-      // Re-render current page and neighbors immediately
       var start = Math.max(0, currentPage - 2);
       var end = Math.min(pageEntries.length - 1, currentPage + 1);
-      for (var i = start; i <= end; i++) {
-        renderSinglePage(pageEntries[i], renderVersion);
-      }
+      for (var i = start; i <= end; i++) renderSinglePage(pageEntries[i], renderVersion);
     }
 
     function scrollToPage(num) {
@@ -1166,64 +1399,24 @@
   }
 
   /* ========================================================================
-     Article Detail View (#/post/<id>) — Primary Original Content First
+     Shared Post Detail Builder (Used by Both Slide-Over Drawer & Full Page)
      ======================================================================== */
-  function findRelatedPosts(current) {
-    var curTags = {};
-    current.tags.forEach(function (t) { curTags[t] = true; });
-    return state.data.posts
-      .filter(function (p) { return p.id !== current.id; })
-      .map(function (p) {
-        var score = p.category === current.category ? 1.5 : 0;
-        p.tags.forEach(function (t) { if (curTags[t]) score += 3; });
-        return { post: p, score: score };
-      })
-      .filter(function (item) { return item.score > 0; })
-      .sort(function (a, b) {
-        if (b.score !== a.score) return b.score - a.score;
-        return b.post.date.localeCompare(a.post.date);
-      })
-      .slice(0, 4)
-      .map(function (item) { return item.post; });
-  }
-
-  function renderArticle(postId) {
-    updateNavHighlight('');
-    if (tocObserver) {
-      tocObserver.disconnect();
-      tocObserver = null;
+  function fetchPostDetail(postId) {
+    if (state.postCache[postId]) {
+      return Promise.resolve(state.postCache[postId]);
     }
-
-    var cached = state.postCache[postId];
-    if (cached) {
-      mountArticle(cached);
-      return;
-    }
-
-    appEl.innerHTML =
-      '<div class="loading-shell"><div class="spinner"></div><span>正在加载归档内容...</span></div>';
-
-    fetch('./data/posts/' + encodeURIComponent(postId) + '.json')
+    return fetch('./data/posts/' + encodeURIComponent(postId) + '.json')
       .then(function (res) {
         if (!res.ok) throw new Error('Not found');
         return res.json();
       })
       .then(function (post) {
         state.postCache[postId] = post;
-        mountArticle(post);
-      })
-      .catch(function () {
-        appEl.innerHTML =
-          '<div class="empty-state">' +
-            '<h3>未找到这篇归档</h3>' +
-            '<p>链接可能已变更或该条目尚未构建。</p>' +
-            '<a href="#/" class="btn-primary">返回知识库首页</a>' +
-          '</div>';
+        return post;
       });
   }
 
   function buildPrimaryStageHtml(post) {
-    // 1. Text Note Editorial Card
     if (post.subtype === 'text') {
       var charCount = (post.rawText || '').replace(/\s+/g, '').length;
       return (
@@ -1235,7 +1428,7 @@
               '<span class="stage-meta-muted">' + charCount + ' 字</span>' +
             '</div>' +
             '<div class="stage-toolbar-right">' +
-              '<button type="button" class="stage-btn" id="copyRawTextBtn">复制原文</button>' +
+              '<button type="button" class="stage-btn" data-copy-raw-text>复制原文</button>' +
             '</div>' +
           '</div>' +
           '<div class="note-stage-body prose">' + (post.originalHtml || '<p>（无正文内容）</p>') + '</div>' +
@@ -1243,7 +1436,6 @@
       );
     }
 
-    // 2. Image Hero Media Stage
     if (post.subtype === 'image') {
       var imgs = post.images || [];
       var firstImg = imgs[0];
@@ -1253,11 +1445,11 @@
               '<div class="stage-toolbar-left">' +
                 subtypeIconSvg('image') +
                 '<span>原图展示</span>' +
-                '<span class="stage-meta-muted">点击图片可全屏缩放查看</span>' +
+                '<span class="stage-meta-muted">点击图片全屏缩放</span>' +
               '</div>' +
               (firstImg
                 ? '<div class="stage-toolbar-right">' +
-                    '<button type="button" class="stage-btn" id="openHeroLightboxBtn">全屏放大</button>' +
+                    '<button type="button" class="stage-btn" data-open-hero-lb>全屏放大</button>' +
                     '<a class="stage-btn" href="' + esc(firstImg.src) + '" target="_blank" rel="noopener noreferrer">新标签原图 ↗</a>' +
                     '<a class="stage-btn" href="' + esc(firstImg.src) + '" download>下载原图</a>' +
                   '</div>'
@@ -1277,13 +1469,12 @@
         : '';
 
       var extraNotes = post.originalHtml
-        ? '<div class="prose" id="articleProse">' + post.originalHtml + '</div>'
+        ? '<div class="prose" data-article-prose>' + post.originalHtml + '</div>'
         : '';
 
       return mediaHtml + extraNotes;
     }
 
-    // 3. File Online Document Viewer (PDF / Word .docx / Markdown .md / Text .txt)
     if (post.subtype === 'file' && post.docUrl) {
       var ext = (post.docExt || '').toLowerCase();
       var extUpper = ext ? ext.toUpperCase() : 'FILE';
@@ -1318,20 +1509,20 @@
           '<div class="docx-paper-wrap"><div class="docx-paper">' + (post.docPreviewHtml || post.docxHtml) + '</div></div>';
       } else if ((ext === 'md' || ext === 'markdown' || ext === 'txt') && post.docPreviewHtml) {
         if (post.docRawText) {
-          extraToolsHtml = '<button type="button" class="stage-btn" id="copyDocRawBtn">复制全文</button>';
+          extraToolsHtml = '<button type="button" class="stage-btn" data-copy-doc-raw>复制全文</button>';
         }
         bodyHtml =
           '<div class="docx-paper-wrap"><div class="docx-paper prose">' + post.docPreviewHtml + '</div></div>';
       } else {
         bodyHtml =
           '<div class="office-notice">' +
-            '<p>该格式（.' + esc(extUpper) + '）暂不支持直接内嵌渲染，请点击下载或新标签打开查看原件。</p>' +
+            '<p>该格式（.' + esc(extUpper) + '）暂不支持直接内嵌渲染，请点击下载查看原件。</p>' +
             '<a class="btn-primary" href="' + esc(post.docUrl) + '" download>下载原件</a>' +
           '</div>';
       }
 
       var viewerHtml =
-        '<section class="doc-viewer" id="docViewer">' +
+        '<section class="doc-viewer" data-doc-viewer>' +
           '<div class="stage-toolbar">' +
             '<div class="stage-toolbar-left">' +
               '<span class="doc-ext-pill ' + extCls + '">' + esc(extUpper) + '</span>' +
@@ -1341,31 +1532,87 @@
             '<div class="stage-toolbar-right">' +
               modeSwitchHtml +
               extraToolsHtml +
-              '<button type="button" class="stage-btn" id="toggleViewerFullscreen">全屏</button>' +
+              '<button type="button" class="stage-btn" data-toggle-fs>全屏</button>' +
               (ext === 'pdf'
                 ? '<a class="stage-btn" href="' + esc(post.docUrl) + '" target="_blank" rel="noopener noreferrer">新标签 ↗</a>'
                 : '') +
               '<a class="stage-btn" href="' + esc(post.docUrl) + '" download>下载原件</a>' +
             '</div>' +
           '</div>' +
-          '<div class="doc-viewer-body" id="docViewerBody">' + bodyHtml + '</div>' +
+          '<div class="doc-viewer-body" data-doc-viewer-body>' + bodyHtml + '</div>' +
         '</section>';
 
       var fileMetaNotes = post.originalHtml
-        ? '<div class="prose" id="articleProse">' + post.originalHtml + '</div>'
+        ? '<div class="prose" data-article-prose>' + post.originalHtml + '</div>'
         : '';
 
       return viewerHtml + fileMetaNotes;
     }
 
-    // 4. URL / GitHub / Fallback
-    return '<div class="prose" id="articleProse">' + (post.originalHtml || '') + '</div>';
+    return '<div class="prose" data-article-prose>' + (post.originalHtml || '') + '</div>';
   }
 
-  function mountArticle(post) {
-    document.title = post.title + ' · OpenHub';
+  function buildKeywordsAndRecallHtml(post, inDrawer) {
+    var kwItems = post.keywordItems && post.keywordItems.length
+      ? post.keywordItems
+      : (post.tags || []).map(function (t) { return { name: t, count: 1 }; });
+
+    var kwPanelHtml = kwItems.length
+      ? '<section class="keywords-panel">' +
+          '<div class="keywords-panel-head">' +
+            '<span>关键词 · 点击串联同类内容</span>' +
+          '</div>' +
+          '<div class="keywords-strip">' +
+            kwItems.map(function (k) {
+              var linkedCls = k.count >= 2 ? ' is-linked' : '';
+              var cntBadge = k.count >= 2 ? '<span class="kw-cnt">' + k.count + '</span>' : '';
+              return (
+                '<button type="button" class="kw-chip' + linkedCls + '" data-jump-kw="' + esc(k.name) + '">' +
+                  '<span>#' + esc(k.name) + '</span>' + cntBadge +
+                '</button>'
+              );
+            }).join('') +
+          '</div>' +
+        '</section>'
+      : '';
+
+    var related = post.related || [];
+    var recallHtml = related.length
+      ? '<section class="recall-section">' +
+          '<div class="recall-header">' +
+            '<h3 class="recall-title">🔗 相似内容 · 关键词串联</h3>' +
+            '<span class="recall-hint">帮你快速回忆关联资料</span>' +
+          '</div>' +
+          '<div class="recall-list">' +
+            related.map(function (r) {
+              var sharedHtml = (r.shared || []).map(function (sk) {
+                return '<span class="shared-kw-pill">#' + esc(sk) + '</span>';
+              }).join('');
+              return (
+                '<button type="button" class="recall-card" data-recall-open="' + esc(r.id) + '" data-in-drawer="' + (inDrawer ? '1' : '0') + '">' +
+                  '<div class="recall-card-top">' +
+                    '<span class="card-cat-badge"><span class="cat-dot" style="--cat-color:' + catColor(r.category) + '"></span>' + esc(r.category) + '</span>' +
+                    '<span class="card-date">' + esc(r.date) + '</span>' +
+                  '</div>' +
+                  '<div class="recall-card-title">' + esc(r.title) + '</div>' +
+                  '<p class="recall-card-summary">' + esc(r.summary) + '</p>' +
+                  (sharedHtml
+                    ? '<div class="recall-shared-row"><span class="shared-kw-label">共同点：</span>' + sharedHtml + '</div>'
+                    : '') +
+                '</button>'
+              );
+            }).join('') +
+          '</div>' +
+        '</section>'
+      : '';
+
+    return kwPanelHtml + recallHtml;
+  }
+
+  function buildArticleInnerHtml(post, opts) {
+    var inDrawer = !!(opts && opts.inDrawer);
     var badge = postBadgeInfo(post);
-    var hasToc = post.toc && post.toc.length >= 2;
+    var favActive = isFav(post.id);
 
     var actionsHtml = '';
     if (post.externalUrl) {
@@ -1381,9 +1628,15 @@
           subtypeIconSvg('file') + '<span>下载 ' + esc((post.docExt || '原件').toUpperCase()) + '</span>' +
         '</a>';
     }
+    if (!inDrawer) {
+      actionsHtml +=
+        '<button type="button" class="btn-secondary' + (favActive ? ' is-fav' : '') + '" data-toggle-fav="' + esc(post.id) + '" data-fav-label>' +
+          starOutlineSvg(favActive) + '<span>' + (favActive ? '已收藏' : '收藏') + '</span>' +
+        '</button>';
+    }
     actionsHtml +=
       '<a href="' + esc(post.githubUrl) + '" target="_blank" rel="noopener noreferrer" class="btn-secondary">' +
-        '<span>查看 Markdown 源文件</span>' + extLinkSvg() +
+        '<span>Markdown 源文件</span>' + extLinkSvg() +
       '</a>';
 
     var summaryHtml = post.summary
@@ -1405,84 +1658,73 @@
         '</details>'
       : '';
 
-    var tocHtml = hasToc
-      ? '<aside class="article-toc" aria-label="文章目录">' +
-          '<div class="toc-title">本页目录</div>' +
-          '<ul class="toc-list">' +
-            post.toc.map(function (h) {
-              return '<li><a class="toc-link level-' + h.level + '" href="#' + esc(h.id) + '" data-toc-id="' + esc(h.id) + '">' + esc(h.text) + '</a></li>';
-            }).join('') +
-          '</ul>' +
-        '</aside>'
-      : '';
-
-    var tagsHtml = post.tags.map(function (t) {
-      return '<a href="#/tags?tag=' + encodeURIComponent(t) + '" class="tag-pill">#' + esc(t) + '</a>';
-    }).join('');
-
-    var related = findRelatedPosts(post);
-    var relatedHtml = related.length
-      ? '<section class="related-section">' +
-          '<h3 class="related-heading">相关归档</h3>' +
-          '<div class="related-grid">' + related.map(renderCardHtml).join('') + '</div>' +
-        '</section>'
-      : '';
-
     var repoChips = '';
     if (post.repo) repoChips += '<span class="type-badge is-github">' + esc(post.repo) + '</span>';
     if (post.stars) repoChips += '<span class="star-chip">' + starSvg() + esc(post.stars) + '</span>';
     if (post.language) repoChips += '<span class="type-badge">' + esc(post.language) + '</span>';
 
-    var isWideStage = !hasToc && (post.subtype === 'file' || post.subtype === 'image');
-
-    appEl.innerHTML =
-      '<div class="article-nav-top">' +
-        '<div class="breadcrumb">' +
-          '<a href="#/">← 返回知识库</a>' +
-          '<span>/</span>' +
-          '<a href="#/" id="breadcrumbCat">' + esc(post.category) + '</a>' +
-        '</div>' +
-      '</div>' +
-
-      '<div class="article-layout' + (hasToc ? '' : ' no-toc') + (isWideStage ? ' wide-stage' : '') + '">' +
-        '<article class="article-main">' +
-          '<header class="article-header">' +
-            '<div class="article-meta-row">' +
-              '<span class="card-cat-badge"><span class="cat-dot" style="--cat-color:' + catColor(post.category) + '"></span>' + esc(post.category) + '</span>' +
-              '<span class="type-badge ' + badge.cls + '">' + subtypeIconSvg(badge.icon) + esc(badge.text) + '</span>' +
-              repoChips +
-              '<span class="card-date">' + esc(post.date) + '</span>' +
-            '</div>' +
-            '<h1 class="article-title">' + esc(post.title) + '</h1>' +
-            '<div class="article-actions">' + actionsHtml + '</div>' +
-          '</header>' +
-
-          summaryHtml +
-          primaryStageHtml +
-          legacyAnalysisHtml +
-
-          '<footer class="article-footer">' +
-            '<div class="article-tags-row">' + tagsHtml + '</div>' +
-            relatedHtml +
-          '</footer>' +
-        '</article>' +
-        tocHtml +
-      '</div>';
-
-    window.scrollTo({ top: 0, behavior: 'instant' });
-
-    // Bind interactive controls
-    var bcCat = document.getElementById('breadcrumbCat');
-    if (bcCat) {
-      bcCat.addEventListener('click', function (e) {
-        e.preventDefault();
-        state.category = post.category;
-        navigate('#/');
-      });
+    // Prev / Next pager in full-page mode
+    var pagerHtml = '';
+    if (!inDrawer) {
+      var listIds = state.currentListIds.length ? state.currentListIds : state.data.posts.map(function (p) { return p.id; });
+      var idx = listIds.indexOf(post.id);
+      var prevPost = idx > 0 ? findPostSummaryById(listIds[idx - 1]) : null;
+      var nextPost = (idx >= 0 && idx < listIds.length - 1) ? findPostSummaryById(listIds[idx + 1]) : null;
+      if (prevPost || nextPost) {
+        pagerHtml =
+          '<nav class="article-pager" aria-label="上下篇切换">' +
+            (prevPost
+              ? '<a class="pager-btn" href="#/post/' + esc(prevPost.id) + '"><span class="pager-dir">← 上一篇</span><span class="pager-title">' + esc(prevPost.title) + '</span></a>'
+              : '<div></div>') +
+            (nextPost
+              ? '<a class="pager-btn is-next" href="#/post/' + esc(nextPost.id) + '"><span class="pager-dir">下一篇 →</span><span class="pager-title">' + esc(nextPost.title) + '</span></a>'
+              : '<div></div>') +
+          '</nav>';
+      }
     }
 
-    // Copy raw text button
-    var copyRawBtn = document.getElementById('copyRawTextBtn');
+    return (
+      '<header class="article-header">' +
+        '<div class="article-meta-row">' +
+          '<span class="card-cat-badge"><span class="cat-dot" style="--cat-color:' + catColor(post.category) + '"></span>' + esc(post.category) + '</span>' +
+          '<span class="type-badge ' + badge.cls + '">' + subtypeIconSvg(badge.icon) + esc(badge.text) + '</span>' +
+          repoChips +
+          '<span class="card-date">' + esc(post.date) + '</span>' +
+        '</div>' +
+        '<h1 class="article-title">' + esc(post.title) + '</h1>' +
+        '<div class="article-actions">' + actionsHtml + '</div>' +
+      '</header>' +
+
+      summaryHtml +
+      primaryStageHtml +
+      legacyAnalysisHtml +
+      '<footer class="article-footer">' +
+        buildKeywordsAndRecallHtml(post, inDrawer) +
+        pagerHtml +
+      '</footer>'
+    );
+  }
+
+  function findPostSummaryById(id) {
+    if (!state.data) return null;
+    for (var i = 0; i < state.data.posts.length; i++) {
+      if (state.data.posts[i].id === id) return state.data.posts[i];
+    }
+    return null;
+  }
+
+  function enhanceArticleInteractions(root, post, inDrawer) {
+    // Auto-expand first <details> excerpt for URL/GitHub posts (avoid extra click!)
+    if (post.subtype === 'github' || post.subtype === 'web') {
+      var proseEl = root.querySelector('[data-article-prose]');
+      if (proseEl) {
+        var firstDetails = proseEl.querySelector('details.md-details');
+        if (firstDetails) firstDetails.setAttribute('open', '');
+      }
+    }
+
+    // Copy raw text
+    var copyRawBtn = root.querySelector('[data-copy-raw-text]');
     if (copyRawBtn) {
       copyRawBtn.addEventListener('click', function () {
         navigator.clipboard.writeText(post.rawText || '').then(function () {
@@ -1492,27 +1734,8 @@
       });
     }
 
-    // Hero image fullscreen button
-    var heroLbBtn = document.getElementById('openHeroLightboxBtn');
-    if (heroLbBtn && post.images && post.images[0]) {
-      heroLbBtn.addEventListener('click', function () {
-        openLightbox(post.images[0].src, post.images[0].alt || post.title);
-      });
-    }
-
-    // Document viewer fullscreen toggle
-    var docViewerEl = document.getElementById('docViewer');
-    var fsBtn = document.getElementById('toggleViewerFullscreen');
-    if (docViewerEl && fsBtn) {
-      fsBtn.addEventListener('click', function () {
-        var on = docViewerEl.classList.toggle('is-fullscreen');
-        fsBtn.textContent = on ? '退出全屏' : '全屏';
-        document.body.style.overflow = on ? 'hidden' : '';
-      });
-    }
-
     // Copy attachment raw text (.md / .txt)
-    var copyDocBtn = document.getElementById('copyDocRawBtn');
+    var copyDocBtn = root.querySelector('[data-copy-doc-raw]');
     if (copyDocBtn) {
       copyDocBtn.addEventListener('click', function () {
         navigator.clipboard.writeText(post.docRawText || '').then(function () {
@@ -1522,17 +1745,36 @@
       });
     }
 
-    // PDF mode toggle (Same-Origin PDF.js default vs Native iframe)
-    var viewerBody = document.getElementById('docViewerBody');
+    // Hero image fullscreen
+    var heroLbBtn = root.querySelector('[data-open-hero-lb]');
+    if (heroLbBtn && post.images && post.images[0]) {
+      heroLbBtn.addEventListener('click', function () {
+        openLightbox(post.images[0].src, post.images[0].alt || post.title);
+      });
+    }
+
+    // Document viewer fullscreen
+    var docViewerEl = root.querySelector('[data-doc-viewer]');
+    var fsBtn = root.querySelector('[data-toggle-fs]');
+    if (docViewerEl && fsBtn) {
+      fsBtn.addEventListener('click', function () {
+        var on = docViewerEl.classList.toggle('is-fullscreen');
+        fsBtn.textContent = on ? '退出全屏' : '全屏';
+        if (!inDrawer) document.body.style.overflow = on ? 'hidden' : '';
+      });
+    }
+
+    // PDF viewer init & toggle
+    var viewerBody = root.querySelector('[data-doc-viewer-body]');
     if (post.subtype === 'file' && post.docExt === 'pdf' && viewerBody) {
       var usePdfjsDefault = !!(state.data && state.data.site && state.data.site.hasPdfjs);
       if (usePdfjsDefault) {
         mountPdfJsViewer(viewerBody, post.docUrl);
       }
-      appEl.querySelectorAll('[data-pdf-mode]').forEach(function (btn) {
+      root.querySelectorAll('[data-pdf-mode]').forEach(function (btn) {
         btn.addEventListener('click', function () {
           var mode = btn.getAttribute('data-pdf-mode');
-          appEl.querySelectorAll('[data-pdf-mode]').forEach(function (b) {
+          root.querySelectorAll('[data-pdf-mode]').forEach(function (b) {
             b.classList.toggle('active', b === btn);
           });
           if (mode === 'pdfjs') {
@@ -1546,49 +1788,275 @@
       });
     }
 
-    // DOCX mode toggle (High-fidelity HTML vs Office Online)
+    // DOCX mode toggle
     if (post.subtype === 'file' && post.docExt === 'docx' && viewerBody) {
-      appEl.querySelectorAll('[data-docx-mode]').forEach(function (btn) {
+      root.querySelectorAll('[data-docx-mode]').forEach(function (btn) {
         btn.addEventListener('click', function () {
           var mode = btn.getAttribute('data-docx-mode');
-          appEl.querySelectorAll('[data-docx-mode]').forEach(function (b) {
+          root.querySelectorAll('[data-docx-mode]').forEach(function (b) {
             b.classList.toggle('active', b === btn);
           });
           if (mode === 'web') {
             viewerBody.innerHTML =
-              '<div class="docx-paper-wrap"><div class="docx-paper">' + post.docxHtml + '</div></div>';
+              '<div class="docx-paper-wrap"><div class="docx-paper">' + (post.docPreviewHtml || post.docxHtml) + '</div></div>';
             bindLightboxTriggers(viewerBody);
-          } else {
-            if (isLocalhost()) {
-              viewerBody.innerHTML =
-                '<div class="office-notice">' +
-                  '<p>微软 Office Online 预览需要公网可访问的 HTTPS 地址，在本地预览环境下无法直接加载；推送到 GitHub Pages 后即可自动启用。</p>' +
-                  '<div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center">' +
-                    '<button type="button" class="btn-primary" id="backToWebDocx">切回高清网页版</button>' +
-                    (post.docPublicUrl
-                      ? '<a class="btn-secondary" href="https://view.officeapps.live.com/op/view.aspx?src=' + encodeURIComponent(post.docPublicUrl) + '" target="_blank" rel="noopener noreferrer">打开线上 Office 预览 ↗</a>'
-                      : '') +
-                  '</div>' +
-                '</div>';
-              var backBtn = document.getElementById('backToWebDocx');
-              if (backBtn) {
-                backBtn.addEventListener('click', function () {
-                  var webBtn = appEl.querySelector('[data-docx-mode="web"]');
-                  if (webBtn) webBtn.click();
-                });
-              }
-            } else {
-              var absDocUrl = new URL(post.docUrl, window.location.href).href;
-              var embedSrc = 'https://view.officeapps.live.com/op/embed.aspx?src=' + encodeURIComponent(absDocUrl);
-              viewerBody.innerHTML =
-                '<iframe class="office-embed-frame" src="' + esc(embedSrc) + '" title="' + esc(post.title) + '"></iframe>';
+          } else if (isLocalhost()) {
+            viewerBody.innerHTML =
+              '<div class="office-notice">' +
+                '<p>微软 Office Online 预览需要公网可访问的 HTTPS 地址，推送到 GitHub Pages 后即可启用。</p>' +
+                '<button type="button" class="btn-primary" data-back-web-docx>切回高清网页版</button>' +
+              '</div>';
+            var backBtn = viewerBody.querySelector('[data-back-web-docx]');
+            if (backBtn) {
+              backBtn.addEventListener('click', function () {
+                var webBtn = root.querySelector('[data-docx-mode="web"]');
+                if (webBtn) webBtn.click();
+              });
             }
+          } else {
+            var absDocUrl = new URL(post.docUrl, window.location.href).href;
+            var embedSrc = 'https://view.officeapps.live.com/op/embed.aspx?src=' + encodeURIComponent(absDocUrl);
+            viewerBody.innerHTML =
+              '<iframe class="office-embed-frame" src="' + esc(embedSrc) + '" title="' + esc(post.title) + '"></iframe>';
           }
         });
       });
     }
 
-    // TOC smooth scroll & spy
+    // Copy code blocks
+    root.querySelectorAll('[data-copy-code]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var pre = btn.closest('.code-block').querySelector('pre code');
+        if (!pre) return;
+        navigator.clipboard.writeText(pre.textContent || '').then(function () {
+          btn.textContent = '已复制 ✓';
+          setTimeout(function () { btn.textContent = '复制'; }, 1600);
+        });
+      });
+    });
+
+    // Keyword chip click -> jump to Home filtered by keyword
+    root.querySelectorAll('[data-jump-kw]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var kw = btn.getAttribute('data-jump-kw');
+        closeDrawer();
+        state.category = 'all';
+        state.subtype = 'all';
+        state.range = 'all';
+        state.onlyFavs = false;
+        state.tag = kw;
+        navigate('#/');
+      });
+    });
+
+    // Similar recall card click -> open in drawer (pushing history) or full page
+    root.querySelectorAll('[data-recall-open]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var targetId = btn.getAttribute('data-recall-open');
+        if (inDrawer) {
+          state.drawerHistory.push({ id: post.id, title: post.title });
+          openDrawer(targetId, { resetHistory: false });
+        } else {
+          navigate('#/post/' + targetId);
+        }
+      });
+    });
+
+    // Fav button inside detail
+    root.querySelectorAll('[data-toggle-fav]').forEach(function (btn) {
+      btn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        toggleFav(btn.getAttribute('data-toggle-fav'));
+      });
+    });
+
+    bindLightboxTriggers(root);
+  }
+
+  function bindLightboxTriggers(root) {
+    root.querySelectorAll('[data-lightbox-img]').forEach(function (img) {
+      img.addEventListener('click', function () {
+        openLightbox(img.getAttribute('src'), img.getAttribute('alt') || '');
+      });
+    });
+  }
+
+  /* ========================================================================
+     Slide-Over Detail Drawer Controller
+     ======================================================================== */
+  function openDrawer(postId, opts) {
+    if (!postId) return;
+    if (opts && opts.resetHistory) {
+      state.drawerHistory = [];
+    }
+    cleanupPdfViewer();
+    state.drawerOpen = true;
+    state.drawerPostId = postId;
+
+    detailDrawerEl.hidden = false;
+    detailDrawerEl.setAttribute('aria-hidden', 'false');
+    document.body.style.overflow = 'hidden';
+
+    renderDrawerTopbar(postId);
+    drawerBodyEl.scrollTop = 0;
+    drawerBodyEl.innerHTML =
+      '<div class="loading-shell"><div class="spinner"></div><span>正在加载归档内容...</span></div>';
+
+    fetchPostDetail(postId)
+      .then(function (post) {
+        if (!state.drawerOpen || state.drawerPostId !== postId) return;
+        renderDrawerTopbar(postId, post);
+        drawerBodyEl.innerHTML = '<article class="article-main">' + buildArticleInnerHtml(post, { inDrawer: true }) + '</article>';
+        drawerBodyEl.scrollTop = 0;
+        enhanceArticleInteractions(drawerBodyEl, post, true);
+      })
+      .catch(function () {
+        if (!state.drawerOpen) return;
+        drawerBodyEl.innerHTML =
+          '<div class="empty-state"><h3>加载失败</h3><p>未找到这篇归档内容。</p></div>';
+      });
+  }
+
+  function renderDrawerTopbar(postId, loadedPost) {
+    var listIds = state.currentListIds.length ? state.currentListIds : (state.data ? state.data.posts.map(function (p) { return p.id; }) : []);
+    var idx = listIds.indexOf(postId);
+    var prevId = idx > 0 ? listIds[idx - 1] : '';
+    var nextId = (idx >= 0 && idx < listIds.length - 1) ? listIds[idx + 1] : '';
+    var prevHist = state.drawerHistory.length ? state.drawerHistory[state.drawerHistory.length - 1] : null;
+    var favActive = isFav(postId);
+
+    drawerTopbarEl.innerHTML =
+      '<div class="drawer-topbar-left">' +
+        (prevHist
+          ? '<button type="button" class="drawer-nav-btn drawer-back-chip" id="drawerHistBackBtn" title="返回刚才看的那篇">← 回到：' + esc(prevHist.title) + '</button>'
+          : '<button type="button" class="drawer-nav-btn" id="drawerPrevBtn"' + (prevId ? '' : ' disabled') + ' title="上一篇 (←)">‹ <span class="drawer-hide-sm">上一篇</span></button>' +
+            '<button type="button" class="drawer-nav-btn" id="drawerNextBtn"' + (nextId ? '' : ' disabled') + ' title="下一篇 (→)"><span class="drawer-hide-sm">下一篇</span> ›</button>') +
+      '</div>' +
+      '<div class="drawer-topbar-right">' +
+        '<button type="button" class="drawer-nav-btn' + (favActive ? ' is-fav' : '') + '" data-toggle-fav="' + esc(postId) + '" data-fav-label>' +
+          starOutlineSvg(favActive) + '<span>' + (favActive ? '已收藏' : '收藏') + '</span>' +
+        '</button>' +
+        '<a class="drawer-nav-btn" href="#/post/' + esc(postId) + '" id="drawerFullPageLink" title="独立整页打开（便于复制分享链接）">独立页 ↗</a>' +
+        '<button type="button" class="drawer-nav-btn" id="drawerCloseBtn" aria-label="关闭抽屉" title="关闭 (ESC)">✕</button>' +
+      '</div>';
+
+    var histBtn = document.getElementById('drawerHistBackBtn');
+    if (histBtn) {
+      histBtn.addEventListener('click', function () {
+        var last = state.drawerHistory.pop();
+        if (last) openDrawer(last.id, { resetHistory: false });
+      });
+    }
+
+    var pBtn = document.getElementById('drawerPrevBtn');
+    if (pBtn && prevId) {
+      pBtn.addEventListener('click', function () { openDrawer(prevId, { resetHistory: true }); });
+    }
+
+    var nBtn = document.getElementById('drawerNextBtn');
+    if (nBtn && nextId) {
+      nBtn.addEventListener('click', function () { openDrawer(nextId, { resetHistory: true }); });
+    }
+
+    var favBtn = drawerTopbarEl.querySelector('[data-toggle-fav]');
+    if (favBtn) {
+      favBtn.addEventListener('click', function () { toggleFav(postId); });
+    }
+
+    var fullLink = document.getElementById('drawerFullPageLink');
+    if (fullLink) {
+      fullLink.addEventListener('click', function () { closeDrawer(); });
+    }
+
+    var closeBtn = document.getElementById('drawerCloseBtn');
+    if (closeBtn) closeBtn.addEventListener('click', closeDrawer);
+  }
+
+  function closeDrawer() {
+    if (!state.drawerOpen) return;
+    cleanupPdfViewer();
+    state.drawerOpen = false;
+    state.drawerPostId = '';
+    state.drawerHistory = [];
+    detailDrawerEl.hidden = true;
+    detailDrawerEl.setAttribute('aria-hidden', 'true');
+    drawerBodyEl.innerHTML = '';
+    document.body.style.overflow = '';
+    if (state.onlyFavs && parseRoute().path === '/') {
+      renderHome(false);
+    }
+  }
+
+  /* ========================================================================
+     Standalone Article Detail View (#/post/<id>)
+     ======================================================================== */
+  function renderArticle(postId) {
+    updateNavHighlight('');
+    closeDrawer();
+    if (tocObserver) {
+      tocObserver.disconnect();
+      tocObserver = null;
+    }
+
+    appEl.innerHTML =
+      '<div class="loading-shell"><div class="spinner"></div><span>正在加载归档内容...</span></div>';
+
+    fetchPostDetail(postId)
+      .then(function (post) {
+        mountStandaloneArticle(post);
+      })
+      .catch(function () {
+        appEl.innerHTML =
+          '<div class="empty-state">' +
+            '<h3>未找到这篇归档</h3>' +
+            '<p>链接可能已变更或该条目尚未构建。</p>' +
+            '<a href="#/" class="btn-primary">返回知识库首页</a>' +
+          '</div>';
+      });
+  }
+
+  function mountStandaloneArticle(post) {
+    document.title = post.title + ' · OpenHub';
+    var hasToc = post.toc && post.toc.length >= 2;
+    var isWideStage = !hasToc && (post.subtype === 'file' || post.subtype === 'image');
+
+    var tocHtml = hasToc
+      ? '<aside class="article-toc" aria-label="文章目录">' +
+          '<div class="toc-title">本页目录</div>' +
+          '<ul class="toc-list">' +
+            post.toc.map(function (h) {
+              return '<li><a class="toc-link level-' + h.level + '" href="#' + esc(h.id) + '" data-toc-id="' + esc(h.id) + '">' + esc(h.text) + '</a></li>';
+            }).join('') +
+          '</ul>' +
+        '</aside>'
+      : '';
+
+    appEl.innerHTML =
+      '<div class="article-nav-top">' +
+        '<div class="breadcrumb">' +
+          '<a href="#/" id="backHomeLink">← 返回知识库</a>' +
+          '<span>/</span>' +
+          '<a href="#/" id="breadcrumbCat">' + esc(post.category) + '</a>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="article-layout' + (hasToc ? '' : ' no-toc') + (isWideStage ? ' wide-stage' : '') + '">' +
+        '<article class="article-main">' + buildArticleInnerHtml(post, { inDrawer: false }) + '</article>' +
+        tocHtml +
+      '</div>';
+
+    window.scrollTo({ top: 0, behavior: 'instant' });
+
+    var bcCat = document.getElementById('breadcrumbCat');
+    if (bcCat) {
+      bcCat.addEventListener('click', function (e) {
+        e.preventDefault();
+        state.category = post.category;
+        state.onlyFavs = false;
+        navigate('#/');
+      });
+    }
+
     appEl.querySelectorAll('[data-toc-id]').forEach(function (link) {
       link.addEventListener('click', function (e) {
         e.preventDefault();
@@ -1612,32 +2080,11 @@
       headings.forEach(function (h) { tocObserver.observe(h); });
     }
 
-    // Copy code buttons
-    appEl.querySelectorAll('[data-copy-code]').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        var pre = btn.closest('.code-block').querySelector('pre code');
-        if (!pre) return;
-        navigator.clipboard.writeText(pre.textContent || '').then(function () {
-          btn.textContent = '已复制 ✓';
-          setTimeout(function () { btn.textContent = '复制'; }, 1600);
-        });
-      });
-    });
-
-    bindLightboxTriggers(appEl);
-    bindCardInteractions(appEl);
-  }
-
-  function bindLightboxTriggers(root) {
-    root.querySelectorAll('[data-lightbox-img]').forEach(function (img) {
-      img.addEventListener('click', function () {
-        openLightbox(img.getAttribute('src'), img.getAttribute('alt') || '');
-      });
-    });
+    enhanceArticleInteractions(appEl, post, false);
   }
 
   /* ========================================================================
-     Command Palette (⌘K)
+     Command Palette (⌘K) — Opens Results Directly in Slide-Over Drawer
      ======================================================================== */
   function openSearchModal() {
     if (!state.data) return;
@@ -1655,7 +2102,7 @@
     state.cmdOpen = false;
     searchModalEl.hidden = true;
     searchModalEl.setAttribute('aria-hidden', 'true');
-    document.body.style.overflow = '';
+    if (!state.drawerOpen) document.body.style.overflow = '';
   }
 
   function renderCmdResults() {
@@ -1677,7 +2124,7 @@
           if (b.score !== a.score) return b.score - a.score;
           return b.post.date.localeCompare(a.post.date);
         })
-        .slice(0, 20)
+        .slice(0, 24)
         .map(function (x) {
           return { post: x.post, snippet: extractSnippet(x.post, terms) };
         });
@@ -1692,7 +2139,7 @@
       return;
     }
 
-    var label = terms.length ? '搜索结果' : '最近更新';
+    var label = terms.length ? '搜索结果（回车快速预览）' : '最近更新';
     cmdResultsEl.innerHTML =
       '<div class="cmd-group-label">' + label + '</div>' +
       items.map(function (it, idx) {
@@ -1737,7 +2184,7 @@
     var item = state.cmdItems[idx];
     if (!item) return;
     closeSearchModal();
-    navigate('#/post/' + item.post.id);
+    openDrawer(item.post.id, { resetHistory: true });
   }
 
   /* ========================================================================
@@ -1767,7 +2214,7 @@
     lightboxModalEl.setAttribute('aria-hidden', 'true');
     lightboxImgEl.src = '';
     setLightboxZoom(1);
-    document.body.style.overflow = '';
+    if (!state.drawerOpen) document.body.style.overflow = '';
   }
 
   /* ========================================================================
@@ -1776,20 +2223,22 @@
   function renderRoute() {
     if (!state.data) return;
     cleanupPdfViewer();
+    closeDrawer();
     document.body.style.overflow = '';
     var route = parseRoute();
     if (route.path === '/' || route.path === '') {
-      renderHome();
+      applyHomeParams(route.params);
+      renderHome(true);
     } else if (route.path === '/timeline') {
       renderTimeline();
     } else if (route.path === '/tags') {
-      var qTag = route.params.get('tag') || '';
+      var qTag = route.params.get('tag') || route.params.get('kw') || '';
       renderTagsHub(qTag);
     } else if (route.path.indexOf('/post/') === 0) {
       var postId = decodeURIComponent(route.path.slice('/post/'.length));
       renderArticle(postId);
     } else {
-      renderHome();
+      renderHome(false);
     }
   }
 
@@ -1799,12 +2248,26 @@
     if (kbdEl && !isMac) kbdEl.textContent = 'Ctrl K';
 
     document.getElementById('openSearchBtn').addEventListener('click', openSearchModal);
+    if (fabSearchBtn) fabSearchBtn.addEventListener('click', openSearchModal);
+    if (fabTopBtn) {
+      fabTopBtn.addEventListener('click', function () {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      });
+    }
+
+    window.addEventListener('scroll', function () {
+      if (fabTopBtn) fabTopBtn.hidden = (window.scrollY || 0) < 320;
+    }, { passive: true });
 
     document.getElementById('themeToggleBtn').addEventListener('click', function () {
       var cur = document.documentElement.getAttribute('data-theme') || 'light';
       var next = cur === 'dark' ? 'light' : 'dark';
       document.documentElement.setAttribute('data-theme', next);
       saveStorage('openhub-theme', next);
+    });
+
+    detailDrawerEl.addEventListener('click', function (e) {
+      if (e.target === detailDrawerEl) closeDrawer();
     });
 
     cmdInputEl.addEventListener('input', function () {
@@ -1856,12 +2319,13 @@
         var fsViewer = document.querySelector('.doc-viewer.is-fullscreen');
         if (fsViewer) {
           fsViewer.classList.remove('is-fullscreen');
-          var fsBtn = document.getElementById('toggleViewerFullscreen');
+          var fsBtn = fsViewer.querySelector('[data-toggle-fs]');
           if (fsBtn) fsBtn.textContent = '全屏';
-          document.body.style.overflow = '';
+          if (!state.drawerOpen) document.body.style.overflow = '';
           return;
         }
         if (state.cmdOpen) { closeSearchModal(); return; }
+        if (state.drawerOpen) { closeDrawer(); return; }
       }
 
       if (state.cmdOpen) {
@@ -1885,7 +2349,22 @@
       }
 
       var tag = (document.activeElement && document.activeElement.tagName) || '';
-      if (e.key === '/' && tag !== 'INPUT' && tag !== 'TEXTAREA') {
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+
+      if (state.drawerOpen && !state.drawerHistory.length) {
+        if (e.key === 'ArrowLeft') {
+          var prevBtn = document.getElementById('drawerPrevBtn');
+          if (prevBtn && !prevBtn.disabled) { e.preventDefault(); prevBtn.click(); }
+          return;
+        }
+        if (e.key === 'ArrowRight') {
+          var nextBtn = document.getElementById('drawerNextBtn');
+          if (nextBtn && !nextBtn.disabled) { e.preventDefault(); nextBtn.click(); }
+          return;
+        }
+      }
+
+      if (e.key === '/') {
         e.preventDefault();
         openSearchModal();
       }

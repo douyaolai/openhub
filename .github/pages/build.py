@@ -11,6 +11,7 @@ import argparse
 import hashlib
 import html
 import json
+import math
 import os
 import re
 import shutil
@@ -937,6 +938,243 @@ class MarkdownRenderer:
         return text
 
 
+KW_STOPWORDS = {
+    "开源", "开源项目", "工具", "平台", "系统", "应用", "服务", "方案", "指南", "教程",
+    "手册", "清单", "汇总", "合集", "介绍", "分享", "观点", "思考", "方法", "框架",
+    "模式", "机制", "结构", "内容", "信息", "产品", "商业", "技术", "开发", "学习",
+    "教育", "管理", "运营", "成本", "节奏", "量化", "本地", "在线", "免费", "自动",
+    "效率", "实用", "体验", "效果", "数据", "文件", "文档", "文章", "笔记", "总结",
+    "知识库", "原件", "截图", "原文", "摘要", "记录", "项目",
+    "the", "and", "for", "with", "from", "that", "this", "are", "you", "your",
+    "can", "all", "not", "but", "use", "using", "http", "https", "github", "com",
+    "www", "org", "net", "html", "json", "readme", "open", "source", "tool",
+    "tools", "app", "web", "new", "one", "pro", "max", "mini", "plus", "google",
+    "star", "fork", "mit", "apache", "license", "code", "key", "pdf", "docx",
+    "root", "file", "line", "text", "link", "page", "pages", "site", "info",
+    "version", "release", "issue", "repo", "main", "tree", "blob",
+}
+
+DOMAIN_SEEDS = [
+    "美区", "美国卡", "跨境支付", "防封号", "账号风控", "代理", "组网",
+    "微信", "英语学习", "儿童英语", "绘本", "数学", "间隔重复", "提示词",
+    "自媒体", "短视频", "AI视频", "数字人", "声音克隆", "字幕", "剪辑", "动效",
+    "自托管", "多智能体", "工作流", "爬虫", "量化交易", "加密资产", "创业", "合规",
+    "智能家居", "远程桌面", "家庭教育", "小生意",
+]
+
+
+def normalize_kw(raw: str) -> str:
+    s = re.sub(r"\s+", " ", (raw or "").strip())
+    if not s:
+        return ""
+    low = s.lower()
+    if low.endswith("s") and len(low) > 4 and not low.endswith(("ss", "us", "is", "js", "ts", "os", "as", "cs")):
+        low = low[:-1]
+    return low
+
+
+def build_keyword_graph(posts: list, details_by_id: dict):
+    """
+    Build high-signal per-post keywords and cross-category related-post links
+    with explicit shared keyword reasons to aid memory recall.
+    """
+    n = len(posts)
+    if n == 0:
+        return []
+
+    # 1. Build canonical vocabulary from domain seeds + existing tags
+    vocab = {}
+    tag_freq = Counter()
+    for seed in DOMAIN_SEEDS:
+        nk = normalize_kw(seed)
+        if nk:
+            vocab[nk] = seed
+    for p in posts:
+        for t in p.get("tags") or []:
+            nk = normalize_kw(t)
+            if not nk or nk in KW_STOPWORDS or len(nk) < 2:
+                continue
+            tag_freq[nk] += 1
+            if nk not in vocab or len(t) < len(vocab[nk]):
+                vocab[nk] = t.strip()
+
+    # 2. Score candidate keywords per post (tags + title/summary/body concept matches)
+    doc_terms = []
+    doc_raw_tags = []
+    df = Counter()
+
+    for p in posts:
+        text_hi = f"{p['title']} {p['summary']}".lower()
+        text_body = (p.get("searchText") or "")[:1800].lower()
+        scores = Counter()
+        own_tags = set()
+
+        # Frontmatter tags (highest weight)
+        for t in p.get("tags") or []:
+            nk = normalize_kw(t)
+            if not nk or len(nk) < 2:
+                continue
+            own_tags.add(nk)
+            if nk not in KW_STOPWORDS:
+                scores[nk] += 5
+
+        # Known domain vocabulary matched in title/summary/body (enables cross-post linking even when tags differ)
+        for nk in vocab:
+            if nk in own_tags:
+                continue
+            is_ascii = bool(re.match(r"^[a-z0-9.+# -]+$", nk))
+            if is_ascii:
+                if len(nk) < 3:
+                    continue
+                pat = r"(?<![a-z0-9])" + re.escape(nk) + r"(?![a-z0-9])"
+                if re.search(pat, text_hi):
+                    scores[nk] += 3
+                elif re.search(pat, text_body):
+                    scores[nk] += 1
+            else:
+                if nk in text_hi:
+                    scores[nk] += 3
+                elif len(nk) >= 3 and nk in text_body:
+                    scores[nk] += 1
+
+        # Distinct English technical tokens from title/summary
+        for tok in re.findall(r"[A-Za-z][A-Za-z0-9+#.-]{2,20}", f"{p['title']} {p['summary']}"):
+            nk = normalize_kw(tok)
+            if nk and nk not in KW_STOPWORDS and not nk.isdigit():
+                scores[nk] += 2
+                if nk not in vocab:
+                    vocab[nk] = tok
+
+        doc_terms.append(scores)
+        doc_raw_tags.append(own_tags)
+        for k in scores:
+            df[k] += 1
+
+    # 3. Assign refined keywords per post (deduplicating substring overlaps like 'Codex CLI' + 'codex')
+    def dedup_keys(keys, limit=6):
+        chosen = []
+        for k in keys:
+            disp = vocab.get(k, k)
+            dl = disp.lower()
+            if any(dl in c_disp.lower() or c_disp.lower() in dl for _, c_disp in chosen):
+                continue
+            chosen.append((k, disp))
+            if len(chosen) >= limit:
+                break
+        return chosen
+
+    kw_post_counts = Counter()
+    post_kw_lists = []
+
+    for i, p in enumerate(posts):
+        sc = doc_terms[i]
+        # Prefer terms that link across >= 2 posts OR are explicit tags on this post
+        ranked = sorted(
+            sc.keys(),
+            key=lambda k: (
+                1 if df[k] >= 2 else 0,
+                1 if k in doc_raw_tags[i] else 0,
+                sc[k],
+                min(df[k], 12),
+            ),
+            reverse=True,
+        )
+        chosen = dedup_keys(ranked, limit=6)
+        post_kw_lists.append(chosen)
+        for k, _ in chosen:
+            kw_post_counts[k] += 1
+
+    # Compute exact matched post counts (keywords U tags) so chip counts == filtered result counts
+    exact_kw_counts = Counter()
+    for i, p in enumerate(posts):
+        matched_norms = set(k for k, _ in post_kw_lists[i])
+        for t in p.get("tags") or []:
+            nt = normalize_kw(t)
+            if nt:
+                matched_norms.add(nt)
+        for nk in matched_norms:
+            exact_kw_counts[nk] += 1
+
+    # Attach keywords to both index entries and detail payloads
+    for i, p in enumerate(posts):
+        kw_objs = [
+            {"name": disp, "norm": k, "count": exact_kw_counts[k]}
+            for k, disp in post_kw_lists[i]
+        ]
+        p["keywords"] = [x["name"] for x in kw_objs]
+        p["keywordItems"] = kw_objs
+        detail = details_by_id[p["id"]]
+        detail["keywords"] = p["keywords"]
+        detail["keywordItems"] = kw_objs
+
+    # 4. Compute top related posts with shared keyword explanations
+    max_df = max(28, int(n * 0.3))
+    for i, pa in enumerate(posts):
+        ta = doc_terms[i]
+        scored = []
+        for j, pb in enumerate(posts):
+            if j == i:
+                continue
+            tb = doc_terms[j]
+            shared = [
+                k for k in (set(ta.keys()) & set(tb.keys()))
+                if 2 <= df[k] <= max_df
+            ]
+            if not shared:
+                continue
+
+            sim = 0.0
+            strong_hits = 0
+            for k in shared:
+                wa = min(ta[k], 5)
+                wb = min(tb[k], 5)
+                if wa >= 2 and wb >= 2:
+                    strong_hits += 1
+                idf = math.log((n + 1) / (df[k] + 0.5)) + 1.0
+                sim += (wa * wb * idf) / 10.0
+
+            # Filter out weak accidental single-word body matches
+            if strong_hits == 0 and sim < 3.5:
+                continue
+
+            if pa["category"] == pb["category"]:
+                sim += 0.8
+
+            shared_ranked = sorted(
+                shared,
+                key=lambda k: (-(min(ta[k], tb[k])), -(ta[k] + tb[k]), df[k]),
+            )
+            shared_disp = [disp for _, disp in dedup_keys(shared_ranked, limit=3)]
+            if not shared_disp:
+                continue
+
+            scored.append((sim, pb["date"], pb, shared_disp))
+
+        scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
+        related_list = [
+            {
+                "id": pb["id"],
+                "title": pb["title"],
+                "category": pb["category"],
+                "date": pb["date"],
+                "subtype": pb["subtype"],
+                "docExt": pb["docExt"],
+                "summary": pb["summary"],
+                "shared": shared_disp,
+            }
+            for _, _, pb, shared_disp in scored[:5]
+        ]
+        details_by_id[pa["id"]]["related"] = related_list
+
+    # Return aggregated keyword directory (count >= 2, using exact matched counts)
+    agg = [
+        {"name": vocab.get(k, k), "norm": k, "count": c}
+        for k, c in exact_kw_counts.most_common()
+        if c >= 2 and k in vocab and k not in KW_STOPWORDS
+    ]
+    return agg
+
+
 def make_slug(category: str, filename: str) -> str:
     stem = Path(filename).stem
     raw = f"{category}/{stem}"
@@ -1017,6 +1255,7 @@ def build_site(repo_root: Path, out_dir: Path, template_dir: Path, pdfjs_dir: Pa
             categories.append(c)
 
     posts = []
+    details_by_id = {}
     tag_counter = Counter()
     date_counter = Counter()
 
@@ -1187,12 +1426,18 @@ def build_site(repo_root: Path, out_dir: Path, template_dir: Path, pdfjs_dir: Pa
                 "analysisHtml": analysis_html,
                 "toc": orig_renderer.toc,
             }
-            (out_dir / "data" / "posts" / f"{slug}.json").write_text(
-                json.dumps(post_detail, ensure_ascii=False), encoding="utf-8"
-            )
+            details_by_id[slug] = post_detail
 
     cat_rank = {c: idx for idx, c in enumerate(categories)}
     posts.sort(key=lambda p: (p["date"], -cat_rank.get(p["category"], 99), p["title"]), reverse=True)
+
+    # Compute cross-post keywords & similarity graph before writing JSON payloads
+    aggregated_keywords = build_keyword_graph(posts, details_by_id)
+
+    for slug, post_detail in details_by_id.items():
+        (out_dir / "data" / "posts" / f"{slug}.json").write_text(
+            json.dumps(post_detail, ensure_ascii=False), encoding="utf-8"
+        )
 
     cat_counts = Counter(p["category"] for p in posts)
     subtype_counts = Counter(p["subtype"] for p in posts)
@@ -1216,6 +1461,7 @@ def build_site(repo_root: Path, out_dir: Path, template_dir: Path, pdfjs_dir: Pa
             {"name": c, "count": cat_counts.get(c, 0)} for c in categories
         ],
         "subtypes": dict(subtype_counts),
+        "keywords": aggregated_keywords,
         "tags": [
             {"name": name, "count": count}
             for name, count in tag_counter.most_common()
