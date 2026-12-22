@@ -1177,6 +1177,64 @@ def build_keyword_graph(posts: list, details_by_id: dict):
     return agg
 
 
+def build_series_index(posts: list, details_by_id: dict):
+    """
+    Group posts sharing the same `series` frontmatter field into chronological timelines
+    (earliest -> latest) so viewing any entry shows its full evolution thread.
+    Also removes same-series entries from bottom `related` to avoid duplication.
+    """
+    grouped = {}
+    for p in posts:
+        sname = (p.get("series") or "").strip()
+        if not sname:
+            continue
+        grouped.setdefault(sname, []).append(p)
+
+    series_catalog = []
+    for sname, members in grouped.items():
+        # Sort chronologically ascending (e.g., v6.2 -> v6.3 -> v6.4)
+        members.sort(key=lambda x: (x["date"], x["title"]))
+        member_ids = {m["id"] for m in members}
+        compact_items = [
+            {
+                "id": m["id"],
+                "title": m["title"],
+                "date": m["date"],
+                "category": m["category"],
+                "subtype": m["subtype"],
+                "docExt": m["docExt"],
+                "summary": m["summary"],
+            }
+            for m in members
+        ]
+        for idx, m in enumerate(members):
+            detail = details_by_id[m["id"]]
+            detail["seriesInfo"] = {
+                "name": sname,
+                "count": len(members),
+                "index": idx,
+                "items": compact_items,
+            }
+            # Avoid repeating exact same-series items in bottom loose keyword recall
+            if detail.get("related"):
+                detail["related"] = [r for r in detail["related"] if r["id"] not in member_ids]
+
+        series_catalog.append(
+            {
+                "name": sname,
+                "count": len(members),
+                "firstDate": members[0]["date"],
+                "latestDate": members[-1]["date"],
+                "categories": sorted({m["category"] for m in members}),
+                "items": compact_items,
+            }
+        )
+
+    # Sort series catalog by most recently updated first
+    series_catalog.sort(key=lambda s: (s["latestDate"], s["count"], s["name"]), reverse=True)
+    return series_catalog
+
+
 def make_slug(category: str, filename: str) -> str:
     stem = Path(filename).stem
     raw = f"{category}/{stem}"
@@ -1280,6 +1338,7 @@ def build_site(repo_root: Path, out_dir: Path, template_dir: Path, pdfjs_dir: Pa
                 date_str = m_d.group(1) if m_d else "1970-01-01"
             doc_type = meta.get("type") or "文字"
             source = meta.get("source") or ""
+            series_name = (meta.get("series") or "").strip()
             tags = meta.get("tags") or []
 
             subtype = classify_subtype(doc_type, source)
@@ -1401,6 +1460,7 @@ def build_site(repo_root: Path, out_dir: Path, template_dir: Path, pdfjs_dir: Pa
                 "repo": repo_slug,
                 "stars": stars,
                 "language": language,
+                "series": series_name,
                 "tags": tags,
                 "summary": summary,
                 "thumbnail": thumbnail,
@@ -1433,8 +1493,9 @@ def build_site(repo_root: Path, out_dir: Path, template_dir: Path, pdfjs_dir: Pa
     cat_rank = {c: idx for idx, c in enumerate(categories)}
     posts.sort(key=lambda p: (p["date"], -cat_rank.get(p["category"], 99), p["title"]), reverse=True)
 
-    # Compute cross-post keywords & similarity graph before writing JSON payloads
+    # Compute cross-post keywords & similarity graph, then chronological series timelines
     aggregated_keywords = build_keyword_graph(posts, details_by_id)
+    series_catalog = build_series_index(posts, details_by_id)
 
     for slug, post_detail in details_by_id.items():
         (out_dir / "data" / "posts" / f"{slug}.json").write_text(
@@ -1455,6 +1516,7 @@ def build_site(repo_root: Path, out_dir: Path, template_dir: Path, pdfjs_dir: Pa
             "builtAt": datetime.utcnow().strftime("%Y-%m-%d %H:%M UTC"),
             "totalPosts": len(posts),
             "totalTags": len(tag_counter),
+            "totalSeries": len(series_catalog),
             "latestDate": latest_date,
             "earliestDate": earliest_date,
             "hasPdfjs": has_pdfjs,
@@ -1463,6 +1525,7 @@ def build_site(repo_root: Path, out_dir: Path, template_dir: Path, pdfjs_dir: Pa
             {"name": c, "count": cat_counts.get(c, 0)} for c in categories
         ],
         "subtypes": dict(subtype_counts),
+        "series": series_catalog,
         "keywords": aggregated_keywords,
         "tags": [
             {"name": name, "count": count}

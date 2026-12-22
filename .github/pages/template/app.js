@@ -34,11 +34,12 @@
     range: 'all',
     onlyFavs: false,
     subtype: 'all',
+    series: '',
     keyword: '',
     feedQuery: '',
     filterPanelOpen: false,
     // Reader state
-    canvasMode: 'post', // 'post' | 'timeline' | 'tags'
+    canvasMode: 'post', // 'post' | 'series' | 'timeline' | 'tags'
     activePostId: '',
     recallHistory: [], // [{ id, title }]
     filteredIds: [],
@@ -218,6 +219,7 @@
       post.title + ' ' +
       post.summary + ' ' +
       post.category + ' ' +
+      (post.series || '') + ' ' +
       (post.tags || []).join(' ') + ' ' +
       (post.keywords || []).join(' ') + ' ' +
       (post.repo || '') + ' ' +
@@ -230,6 +232,7 @@
     var score = 0;
     var titleL = post.title.toLowerCase();
     var sumL = post.summary.toLowerCase();
+    var seriesL = (post.series || '').toLowerCase();
     var tagsL = ((post.tags || []).join(' ') + ' ' + (post.keywords || []).join(' ')).toLowerCase();
     var bodyL = (post.searchText || '').toLowerCase();
 
@@ -237,6 +240,7 @@
       var t = terms[i];
       var hit = false;
       if (titleL.indexOf(t) !== -1) { score += titleL.startsWith(t) ? 14 : 10; hit = true; }
+      if (seriesL.indexOf(t) !== -1) { score += 9; hit = true; }
       if (tagsL.indexOf(t) !== -1) { score += 7; hit = true; }
       if (sumL.indexOf(t) !== -1) { score += 5; hit = true; }
       if (post.category.toLowerCase().indexOf(t) !== -1) { score += 3; hit = true; }
@@ -347,6 +351,10 @@
 
       '<div class="rail-group">' +
         '<div class="rail-group-title">探索与回忆</div>' +
+        '<button type="button" class="rail-item' + (state.canvasMode === 'series' ? ' active' : '') + '" data-rail-mode="series">' +
+          '<span class="rail-item-left"><span>系列脉络</span></span>' +
+          '<span class="rail-count">' + (state.data.series ? state.data.series.length : 0) + '</span>' +
+        '</button>' +
         '<button type="button" class="rail-item' + (state.canvasMode === 'timeline' ? ' active' : '') + '" data-rail-mode="timeline">' +
           '<span class="rail-item-left"><span>时间线热力图</span></span>' +
         '</button>' +
@@ -365,6 +373,7 @@
         var key = btn.getAttribute('data-rail-smart');
         state.railView = key;
         state.category = 'all';
+        state.series = '';
         state.keyword = '';
         state.range = (key === '7d' || key === '30d') ? key : 'all';
         state.onlyFavs = key === 'favs';
@@ -384,6 +393,7 @@
         state.category = cat;
         state.range = 'all';
         state.onlyFavs = false;
+        state.series = '';
         state.keyword = '';
         state.canvasMode = 'post';
         closeMobileRail();
@@ -397,7 +407,8 @@
       btn.addEventListener('click', function () {
         var mode = btn.getAttribute('data-rail-mode');
         closeMobileRail();
-        if (mode === 'timeline') openTimelineCanvas();
+        if (mode === 'series') openSeriesCanvas();
+        else if (mode === 'timeline') openTimelineCanvas();
         else if (mode === 'tags') openTagsCanvas();
       });
     });
@@ -422,15 +433,23 @@
      ======================================================================== */
   function getFilteredPosts() {
     var terms = tokenizeQuery(state.feedQuery);
-    return state.data.posts.filter(function (p) {
+    var res = state.data.posts.filter(function (p) {
       if (state.onlyFavs && !isFav(p.id)) return false;
       if (state.category !== 'all' && p.category !== state.category) return false;
       if (state.subtype !== 'all' && p.subtype !== state.subtype) return false;
       if (!withinRange(p.date, state.range)) return false;
+      if (state.series && p.series !== state.series) return false;
       if (state.keyword && !postMatchesKeyword(p, state.keyword)) return false;
       if (terms.length && !matchPostQuery(p, terms)) return false;
       return true;
     });
+    // When focusing a specific series, sort chronologically ascending (earliest -> latest)
+    if (state.series) {
+      res = res.slice().sort(function (a, b) {
+        return a.date !== b.date ? a.date.localeCompare(b.date) : a.title.localeCompare(b.title);
+      });
+    }
+    return res;
   }
 
   function renderFilterPanel() {
@@ -513,6 +532,7 @@
   }
 
   function currentListHeading() {
+    if (state.series) return '系列 · ' + state.series;
     if (state.keyword) return '#' + state.keyword;
     if (state.onlyFavs) return '我的收藏';
     if (state.category !== 'all') return state.category;
@@ -534,6 +554,7 @@
 
     // Active filter reset strip
     var activeBits = [];
+    if (state.series) activeBits.push('系列「' + state.series + '」按时间正序');
     if (state.keyword) activeBits.push('关键词 #' + state.keyword);
     if (state.subtype !== 'all') activeBits.push(SUBTYPE_META[state.subtype].label);
     if (state.range !== 'all' && state.railView !== state.range) activeBits.push(state.range === '7d' ? '近 7 天' : '近 30 天');
@@ -546,6 +567,7 @@
       var clrBtn = document.getElementById('clearSecondaryFilterBtn');
       if (clrBtn) {
         clrBtn.addEventListener('click', function () {
+          state.series = '';
           state.keyword = '';
           state.subtype = 'all';
           if (state.railView !== '7d' && state.railView !== '30d') state.range = 'all';
@@ -595,6 +617,9 @@
       ];
       if (p.stars) {
         metaParts.push('<span class="meta-mono">★' + esc(p.stars) + '</span>');
+      }
+      if (p.series && !state.series) {
+        metaParts.push('<span class="meta-accent">脉络: ' + esc(p.series) + '</span>');
       }
 
       return (
@@ -1099,6 +1124,39 @@
     return '<div class="prose" data-article-prose>' + (post.originalHtml || '') + '</div>';
   }
 
+  function buildSeriesThreadHtml(post) {
+    var si = post.seriesInfo;
+    if (!si || !si.items || si.items.length < 2) return '';
+
+    var itemsHtml = si.items.map(function (item) {
+      var isCur = item.id === post.id;
+      return (
+        '<button type="button" class="series-node' + (isCur ? ' is-current' : '') + '" data-series-open="' + esc(item.id) + '"' + (isCur ? ' aria-current="page"' : '') + '>' +
+          '<span class="series-node-main">' +
+            '<span class="series-node-date">' + esc(item.date) + '</span>' +
+            '<span class="series-node-title">' + esc(item.title) + '</span>' +
+          '</span>' +
+          '<span class="series-node-tag">' + (isCur ? '当前阅读' : '→') + '</span>' +
+        '</button>'
+      );
+    }).join('');
+
+    return (
+      '<section class="series-thread-box" aria-label="系列脉络">' +
+        '<div class="series-thread-head">' +
+          '<span class="series-thread-title">' +
+            '<span>系列脉络 · ' + esc(si.name) + '</span>' +
+            '<span class="series-thread-badge">第 ' + (si.index + 1) + ' / ' + si.count + ' 篇</span>' +
+          '</span>' +
+          '<span class="series-thread-actions">' +
+            '<button type="button" class="text-action-link" data-filter-series="' + esc(si.name) + '">在中栏连读</button>' +
+          '</span>' +
+        '</div>' +
+        '<div class="series-timeline-list">' + itemsHtml + '</div>' +
+      '</section>'
+    );
+  }
+
   function buildFooterRecallHtml(post) {
     var kwItems = post.keywordItems && post.keywordItems.length
       ? post.keywordItems
@@ -1203,6 +1261,7 @@
             '<div class="reader-meta-line">' + metaParts.join('<span>·</span>') + '</div>' +
             '<h1 class="reader-title">' + esc(post.title) + '</h1>' +
             summaryHtml +
+            buildSeriesThreadHtml(post) +
             buildPrimaryBodyHtml(post) +
             legacyHtml +
             buildFooterRecallHtml(post) +
@@ -1319,6 +1378,23 @@
       });
     });
 
+    // Series thread node click -> seamless switch inside right canvas
+    readerCanvasEl.querySelectorAll('[data-series-open]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var targetId = btn.getAttribute('data-series-open');
+        if (!targetId || targetId === post.id) return;
+        state.recallHistory.push({ id: post.id, title: post.title });
+        openPost(targetId, { enterMobileReading: true, scrollFeedToActive: true });
+      });
+    });
+
+    // Filter middle feed to this series chronologically
+    readerCanvasEl.querySelectorAll('[data-filter-series]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        focusSeriesInFeed(btn.getAttribute('data-filter-series'), post.id);
+      });
+    });
+
     // Keyword click -> filter middle list immediately to show all linked posts!
     readerCanvasEl.querySelectorAll('[data-jump-kw]').forEach(function (btn) {
       btn.addEventListener('click', function () {
@@ -1328,6 +1404,7 @@
         state.range = 'all';
         state.onlyFavs = false;
         state.subtype = 'all';
+        state.series = '';
         state.keyword = kw;
         state.feedQuery = '';
         feedSearchInputEl.value = '';
@@ -1372,6 +1449,112 @@
     if (cnt <= 3) return 2;
     if (cnt <= Math.max(8, Math.floor(maxCnt * 0.45))) return 3;
     return 4;
+  }
+
+  function focusSeriesInFeed(seriesName, preferredPostId) {
+    if (!seriesName) return;
+    state.railView = 'all';
+    state.category = 'all';
+    state.range = 'all';
+    state.onlyFavs = false;
+    state.subtype = 'all';
+    state.keyword = '';
+    state.series = seriesName;
+    state.feedQuery = '';
+    state.canvasMode = 'post';
+    feedSearchInputEl.value = '';
+    feedSearchClearEl.hidden = true;
+    renderRail();
+    renderFilterPanel();
+    renderFeed(false);
+    if (preferredPostId) {
+      openPost(preferredPostId, { enterMobileReading: !isMobileViewport(), scrollFeedToActive: true });
+    } else if (state.filteredIds.length && !isMobileViewport()) {
+      openPost(state.filteredIds[0], { enterMobileReading: false, scrollFeedToActive: true });
+    }
+    if (isMobileViewport()) setMobileReading(false);
+  }
+
+  function openSeriesCanvas() {
+    cleanupPdfViewer();
+    state.canvasMode = 'series';
+    document.title = '系列脉络 · OpenHub';
+    if (window.history && window.history.replaceState) window.history.replaceState(null, '', '#/series');
+    if (isMobileViewport()) setMobileReading(true);
+
+    renderRail();
+    highlightActiveFeedItem('');
+
+    readerTopbarEl.innerHTML =
+      '<div class="reader-topbar-left">' +
+        '<button type="button" class="topbar-btn mobile-back-btn" id="mobileBackBtn">← 列表</button>' +
+        '<span style="font-size:13px;font-weight:600;color:var(--ink-primary)">系列脉络</span>' +
+      '</div>' +
+      '<div class="reader-topbar-right">' +
+        '<button type="button" class="topbar-btn focus-toggle-btn" id="focusToggleBtn">' + (state.focusMode ? '退出专注' : '宽屏查看') + '</button>' +
+      '</div>';
+
+    var mb = document.getElementById('mobileBackBtn');
+    if (mb) mb.addEventListener('click', function () { setMobileReading(false); });
+    var fb = document.getElementById('focusToggleBtn');
+    if (fb) fb.addEventListener('click', function () { toggleFocusMode(); openSeriesCanvas(); });
+
+    var list = state.data.series || [];
+    var cardsHtml = list.length
+      ? '<div class="series-hub-grid">' +
+          list.map(function (s) {
+            var spanText = s.firstDate === s.latestDate ? s.latestDate : (s.firstDate + ' → ' + s.latestDate);
+            var nodesHtml = s.items.map(function (item) {
+              return (
+                '<button type="button" class="series-node" data-series-hub-open="' + esc(item.id) + '" data-series-name="' + esc(s.name) + '">' +
+                  '<span class="series-node-main">' +
+                    '<span class="series-node-date">' + esc(item.date) + '</span>' +
+                    '<span class="series-node-title">' + esc(item.title) + '</span>' +
+                  '</span>' +
+                  '<span class="series-node-tag">阅读 →</span>' +
+                '</button>'
+              );
+            }).join('');
+
+            return (
+              '<section class="series-hub-card">' +
+                '<div class="series-hub-card-head">' +
+                  '<h2 class="series-hub-name">' + esc(s.name) + '</h2>' +
+                  '<div class="series-hub-meta">' +
+                    '<span>' + esc(spanText) + '</span>' +
+                    '<span>' + s.count + ' 篇</span>' +
+                    '<button type="button" class="text-action-link" data-hub-focus-series="' + esc(s.name) + '">在中栏连读</button>' +
+                  '</div>' +
+                '</div>' +
+                '<div class="series-timeline-list">' + nodesHtml + '</div>' +
+              '</section>'
+            );
+          }).join('') +
+        '</div>'
+      : '<div class="feed-empty"><p>暂未建立系列脉络。归档同产品或同专题后续内容时，只需在 Frontmatter 填上相同 series 字段即可自动串联。</p></div>';
+
+    readerCanvasEl.innerHTML =
+      '<div class="canvas-view">' +
+        '<h1 class="canvas-view-title">系列脉络</h1>' +
+        '<p class="canvas-view-desc">将同一产品演进（如 v6.2 → v6.3）或同一专题的连续笔记按时间正序聚合，看任一篇都能直达完整上下文。</p>' +
+        cardsHtml +
+      '</div>';
+
+    readerCanvasEl.scrollTop = 0;
+
+    readerCanvasEl.querySelectorAll('[data-series-hub-open]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var id = btn.getAttribute('data-series-hub-open');
+        state.recallHistory = [];
+        openPost(id, { enterMobileReading: true, scrollFeedToActive: true });
+      });
+    });
+
+    readerCanvasEl.querySelectorAll('[data-hub-focus-series]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        focusSeriesInFeed(btn.getAttribute('data-hub-focus-series'));
+      });
+    });
   }
 
   function openTimelineCanvas() {
@@ -1748,7 +1931,9 @@
     renderFilterPanel();
     renderFeed(false);
 
-    if (path === '/timeline') {
+    if (path === '/series') {
+      openSeriesCanvas();
+    } else if (path === '/timeline') {
       openTimelineCanvas();
     } else if (path === '/tags') {
       openTagsCanvas(params.get('tag') || params.get('kw') || '');
@@ -1780,6 +1965,7 @@
       state.range = 'all';
       state.onlyFavs = false;
       state.subtype = 'all';
+      state.series = '';
       state.keyword = '';
       state.feedQuery = '';
       state.canvasMode = 'post';
@@ -1920,6 +2106,8 @@
         if (id && id !== state.activePostId) {
           openPost(id, { enterMobileReading: true, scrollFeedToActive: true, silentUrl: true });
         }
+      } else if (hash === '#/series') {
+        openSeriesCanvas();
       } else if (hash === '#/timeline') {
         openTimelineCanvas();
       } else if (hash.indexOf('#/tags') === 0) {
