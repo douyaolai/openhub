@@ -102,6 +102,7 @@
 
 | 日期 | 标题 | 类型 | 一句话摘要 | 来源 |
 |---|---|---|---|---|
+| 2026-12-22 | [OPPO平板刷macOS](./开发与运维/2026-12-22_OPPO平板刷macOS.md) | 网址 | 社区项目：在 OPPO Pad Mini 上裸金属运行原生 macOS 27.3，配触控键盘/自动旋屏与 Android 双系统，含从零装机与升级指引 | [原链接](https://github.com/GuangYiDing/OPPO-Pad-Mini-macOS-Release) |
 | 2026-12-14 | [TailRemote远程桌面](./开发与运维/2026-12-14_TailRemote远程桌面.md) | 网址 | 0.5MB 原生远程桌面宿主端：装 macOS/Windows/Omarchy，任意浏览器经 Tailscale 或局域网 P2P WebRTC 直连，最高 120fps 硬件 HEVC | [原链接](https://github.com/LewisOrton/tailremote/blob/main/docs/i18n/README.zh-CN.md) |
 | 2026-12-14 | [CF国家IP筛选](./开发与运维/2026-12-14_CF国家IP筛选.md) | 网址 | Cloudflare 项目：筛选指定国家/地区的 IP，声明公益禁止商用并建议绑自定义域；README 极简，无安装说明 | [原链接](https://github.com/alienwaregf/Cloudflare-Country-Specific-IP-Filter) |
 | 2026-12-14 | [acme.sh中文说明](./开发与运维/2026-12-14_acme.sh中文说明.md) | 网址 | acme.sh 官方 wiki 中文页：一条命令安装、HTTP/DNS 签发免费证书、装证书与 reloadcmd 续期，含排错与 Docker 代理示例 | [原链接](https://github.com/acmesh-official/acme.sh/wiki/%E8%AF%B4%E6%98%8E) |
