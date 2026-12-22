@@ -4,6 +4,7 @@ date: 2026-11-19
 category: AI与技术
 type: 文字
 source: 手动输入
+series: Claude 账号与环境
 tags: [Claude Code, 代理配置, sing-box, macOS, LaunchAgents, 防漏IP]
 ---
 

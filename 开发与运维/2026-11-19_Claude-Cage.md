@@ -4,6 +4,7 @@ date: 2026-11-19
 category: 开发与运维
 type: 网址
 source: https://github.com/Lee-xeo/Claude-Cage
+series: Claude 账号与环境
 tags: [隔离环境, 虚拟机, Claude, 代理]
 ---
 

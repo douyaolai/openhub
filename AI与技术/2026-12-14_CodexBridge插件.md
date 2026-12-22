@@ -4,6 +4,7 @@ date: 2026-12-14
 category: AI与技术
 type: 网址
 source: https://github.com/wwwwwhj/antigravity-codex-brige
+series: Codex 委派与桥接
 tags: [Antigravity, Codex CLI, MCP 插件, 任务委派, 自动验收]
 ---
 

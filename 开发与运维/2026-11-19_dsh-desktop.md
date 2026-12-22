@@ -4,6 +4,7 @@ date: 2026-11-19
 category: 开发与运维
 type: 网址
 source: https://github.com/anywhere-labs/dsh-desktop
+series: DSH 生态
 tags: [DSH, 桌面客户端, 插件生态, Electron]
 ---
 

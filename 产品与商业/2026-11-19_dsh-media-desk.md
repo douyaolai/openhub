@@ -4,6 +4,7 @@ date: 2026-11-19
 category: 产品与商业
 type: 网址
 source: https://github.com/woniuniuniu/dsh-media-desk
+series: DSH 生态
 tags: [DSH插件, 自媒体, 内容生产, 小红书]
 ---
 

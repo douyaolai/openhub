@@ -4,6 +4,7 @@ date: 2026-11-19
 category: 开发与运维
 type: 网址
 source: https://github.com/corespeed-io/wechatbot
+series: 微信本地归档与工具
 tags: [微信, SDK, Bot, 多语言]
 ---
 

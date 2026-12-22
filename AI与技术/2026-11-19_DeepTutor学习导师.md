@@ -4,6 +4,7 @@ date: 2026-11-19
 category: AI与技术
 type: 网址
 source: https://github.com/HKUDS/DeepTutor
+series: DeepTutor
 tags: [AI导师, 多智能体, RAG, Agent, 教育科技, 开源项目]
 ---
 

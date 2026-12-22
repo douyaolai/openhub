@@ -4,6 +4,7 @@ date: 2026-12-14
 category: AI教育
 type: 网址
 source: https://github.com/HKUDS/DeepTutor/blob/main/assets/README/README_CN.md
+series: DeepTutor
 tags: [DeepTutor, 智能体学习工作区, 中文文档, RAG, 学习模式, EduHub]
 ---
 

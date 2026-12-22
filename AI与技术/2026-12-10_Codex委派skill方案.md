@@ -4,6 +4,7 @@ date: 2026-12-10
 category: AI与技术
 type: 文字
 source: 手动输入
+series: Codex 委派与桥接
 tags: [Antigravity, Codex CLI, Agent Skill, 任务委派, GEMINI.md]
 ---
 

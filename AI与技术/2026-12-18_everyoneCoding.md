@@ -4,6 +4,7 @@ date: 2026-12-18
 category: AI与技术
 type: 网址
 source: https://github.com/2595001965/everyoneCoding
+series: Pi 智能体生态
 tags: [Pi, 桌面工作台, Electron, RPC, 前端可视化, 源码图谱]
 ---
 
