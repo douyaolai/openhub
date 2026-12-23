@@ -6,6 +6,7 @@
 
 | 日期 | 标题 | 类型 | 一句话摘要 | 来源 |
 |---|---|---|---|---|
+| 2026-12-23 | [可沟通性与多模型协同](./AI与技术/2026-12-23_可沟通性与多模型协同.md) | 文件 | 数字生命卡兹克谈 Claude/Gemini/GPT 的「可沟通性」差异与多模型协同：Claude 居中拆解验收，Gemini 当军师，GPT 管严谨后端与审查 | — |
 | 2026-12-22 | [T3Code控制台](./AI与技术/2026-12-22_T3Code控制台.md) | 网址 | t3code.org：介绍 T3 Code（MIT 开源、把 Claude Code/Codex/Cursor 等编码智能体收进一个窗口并行跑的控制台）的独立教学站，非官方 | [原链接](https://t3code.org/) |
 | 2026-12-18 | [everyoneCoding](./AI与技术/2026-12-18_everyoneCoding.md) | 网址 | 基于 Pi 的桌面编程工作台：RPC 接官方 CLI，点选前端元素或后端源码节点让 Pi 只改选中部分，含三维度权限控制 | [原链接](https://github.com/2595001965/everyoneCoding) |
 | 2026-12-16 | [Pi智能体中文文档](./AI与技术/2026-12-16_Pi智能体中文文档.md) | 网址 | Pi 编码智能体的社区中文文档与实战指南：安装使用、Skills、Extensions、Packages、RPC 集成与源码导读 | [原链接](https://github.com/WebJeffery/pi-agent-docs) |
