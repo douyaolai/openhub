@@ -6,6 +6,7 @@
 
 | 日期 | 标题 | 类型 | 一句话摘要 | 来源 |
 |---|---|---|---|---|
+| 2026-12-24 | [CodexHost工作台](./AI与技术/2026-12-24_CodexHost工作台.md) | 网址 | 多 Agent 协作工作台：统一收进 Codex/Claude Code/Antigravity 等 20+ 编程 Agent，支持并行委派、群聊、无损交接与多机跨机派活 | [原链接](https://github.com/BytePioneer-AI/codex-host/blob/main/docs/project/README.zh-CN.md) |
 | 2026-12-24 | [Orca开源AI管家](./AI与技术/2026-12-24_Orca开源AI管家.md) | 文字 | Orca 实测：开源 AI 管家把 Codex、Antigravity 等收进一个画面并支持手机扫码遥控审批，但 worktree 门槛偏高，已出 Chat 视图 | — |
 | 2026-12-23 | [可沟通性与多模型协同](./AI与技术/2026-12-23_可沟通性与多模型协同.md) | 文件 | 数字生命卡兹克谈 Claude/Gemini/GPT 的「可沟通性」差异与多模型协同：Claude 居中拆解验收，Gemini 当军师，GPT 管严谨后端与审查 | — |
 | 2026-12-22 | [T3Code控制台](./AI与技术/2026-12-22_T3Code控制台.md) | 网址 | t3code.org：介绍 T3 Code（MIT 开源、把 Claude Code/Codex/Cursor 等编码智能体收进一个窗口并行跑的控制台）的独立教学站，非官方 | [原链接](https://t3code.org/) |
