@@ -6,6 +6,7 @@
 
 | 日期 | 标题 | 类型 | 一句话摘要 | 来源 |
 |---|---|---|---|---|
+| 2026-12-26 | [无审查AI工具导航](./AI与技术/2026-12-26_无审查AI工具导航.md) | 网址 | 18+ 无审查 NSFW AI 工具导航（八语开源版）：收 64 款无审查 AI 图像/视频/LLM 工具与 8 款开源模型本地部署参数，MIT 纯静态 | [原链接](https://github.com/paipiange2/uncensored-nsfw-ai-zh) |
 | 2026-12-24 | [CodexHost工作台](./AI与技术/2026-12-24_CodexHost工作台.md) | 网址 | 多 Agent 协作工作台：统一收进 Codex/Claude Code/Antigravity 等 20+ 编程 Agent，支持并行委派、群聊、无损交接与多机跨机派活 | [原链接](https://github.com/BytePioneer-AI/codex-host/blob/main/docs/project/README.zh-CN.md) |
 | 2026-12-24 | [Orca开源AI管家](./AI与技术/2026-12-24_Orca开源AI管家.md) | 文字 | Orca 实测：开源 AI 管家把 Codex、Antigravity 等收进一个画面并支持手机扫码遥控审批，但 worktree 门槛偏高，已出 Chat 视图 | — |
 | 2026-12-23 | [可沟通性与多模型协同](./AI与技术/2026-12-23_可沟通性与多模型协同.md) | 文件 | 数字生命卡兹克谈 Claude/Gemini/GPT 的「可沟通性」差异与多模型协同：Claude 居中拆解验收，Gemini 当军师，GPT 管严谨后端与审查 | — |
