@@ -51,6 +51,7 @@
 
 | 日期 | 标题 | 类型 | 一句话摘要 | 来源 |
 |---|---|---|---|---|
+| 2026-12-28 | [Game-Anything](./AI教育/2026-12-28_Game-Anything.md) | 网址 | Game-Anything：用 AI 把想学的知识做成互动游戏，走「学→做→玩→反思→改进」循环，已有 22 款游戏与在线平台 AGX | [原链接](https://github.com/HKUDS/Game-Anything/blob/main/README_zh.md) |
 | 2026-12-27 | [AI私人家教系统](./AI教育/2026-12-27_AI私人家教系统.md) | 文字 | 国外爸爸用 ChatGPT+Claude 给孩子搭 AI 家教：学习档案、每天 15 分钟单点训练、学生卷+家长手册、提示次数分层、周评估，附启动提示词 | — |
 | 2026-12-24 | [EduGraph教育知识图谱](./AI教育/2026-12-24_EduGraph教育知识图谱.md) | 网址 | 开源教育知识图谱：18 学科 9,242 知识点 6,674 条先修关系，含图谱浏览器、模拟学生、MCP Server 与 Agent Skills，可离线运行 | [原链接](https://github.com/OpenRaiser/EduGraph) |
 | 2026-12-24 | [WeduLab虚拟实验室](./AI教育/2026-12-24_WeduLab虚拟实验室.md) | 文字 | 免费 3D 交互教学网站 WeduLab：近 50 个交互式虚拟实验室，覆盖物理/化学/生物/数学/地理/信息/历史等中小学学科 | — |
