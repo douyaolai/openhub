@@ -6,6 +6,7 @@
 
 | 日期 | 标题 | 类型 | 一句话摘要 | 来源 |
 |---|---|---|---|---|
+| 2026-12-28 | [Orca中文文档](./AI与技术/2026-12-28_Orca中文文档.md) | 网址 | Orca 官方中文 README：基于自有订阅的智能体开发环境，含并行 worktree、移动 Companion、Slack/Linear/GitHub 触发的 Bots 与 SSH Worktree | [原链接](https://github.com/stablyai/orca/blob/main/docs/readme/README.zh-CN.md) |
 | 2026-12-28 | [CosyVoice语音大模型](./AI与技术/2026-12-28_CosyVoice语音大模型.md) | 网址 | 基于 LLM 的多语言语音合成系统：9 种语言 + 18 种中文方言、零样本音色克隆、指令控制情绪语速、双向流式延迟 150ms | [原链接](https://github.com/QwenAudio/CosyVoice) |
 | 2026-12-27 | [dsh-purge社区版](./AI与技术/2026-12-27_dsh-purge社区版.md) | 网址 | DeepSeek Harness 的本地提示词与配置管理插件（社区版）：73 条宿主补丁、状态自检、注入白名单、快照与回滚，适配 Desktop 0.4.0-rc.1 | [原链接](https://github.com/kingcharleslzy-ai/dsh-purge) |
 | 2026-12-26 | [无审查AI工具导航](./AI与技术/2026-12-26_无审查AI工具导航.md) | 网址 | 18+ 无审查 NSFW AI 工具导航（八语开源版）：收 64 款无审查 AI 图像/视频/LLM 工具与 8 款开源模型本地部署参数，MIT 纯静态 | [原链接](https://github.com/paipiange2/uncensored-nsfw-ai-zh) |
