@@ -6,6 +6,7 @@
 
 | 日期 | 标题 | 类型 | 一句话摘要 | 来源 |
 |---|---|---|---|---|
+| 2027-01-02 | [LLM开发规范总结](./AI与技术/2027-01-02_LLM开发规范总结.md) | 文件 | 用文件夹 + Markdown 管 LLM 开发上下文：AGENTS.md、.agents/rules 与 generation 决策记录，解决跨对话不一致与旧决策被推翻 | — |
 | 2026-12-29 | [4岁甲方动画](./AI与技术/2026-12-29_4岁甲方动画.md) | 图片 | 给 GPT-6.3 Astra 的提示词截图：附 4 岁孩子的画要它做成动画（小人跟鲸鱼跳舞、黑色的是泡泡），并许诺播一遍充 500 刀 | — |
 | 2026-12-28 | [Orca中文文档](./AI与技术/2026-12-28_Orca中文文档.md) | 网址 | Orca 官方中文 README：基于自有订阅的智能体开发环境，含并行 worktree、移动 Companion、Slack/Linear/GitHub 触发的 Bots 与 SSH Worktree | [原链接](https://github.com/stablyai/orca/blob/main/docs/readme/README.zh-CN.md) |
 | 2026-12-28 | [CosyVoice语音大模型](./AI与技术/2026-12-28_CosyVoice语音大模型.md) | 网址 | 基于 LLM 的多语言语音合成系统：9 种语言 + 18 种中文方言、零样本音色克隆、指令控制情绪语速、双向流式延迟 150ms | [原链接](https://github.com/QwenAudio/CosyVoice) |
